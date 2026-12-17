@@ -1,5 +1,7 @@
 # <img src="docs/icono.png" width="48" align="top"> Guiñote de Sobremesa CE
 
+*por Javier Gracia*
+
 **Guiñote a 101** contra rivales con voz (Julián, Vera y Darío) para pantallas de coche con **Windows Embedded Compact 7 (Windows CE)**: cantes de 20 y 40, cambio del siete, arrastre, partidas de vueltas, ranking y partida guardada. Es la adaptación del juego web *Guiñote de Sobremesa* (en `original/`): mismas reglas, misma inteligencia del rival, mismas cartas, frases y voces.
 
 **⬇️ [Descargar la última versión](https://github.com/cocute/guinotewc/releases/latest)**
@@ -9,6 +11,8 @@
 ![Partida](docs/juego.png) ![Cantar](docs/cante.png)
 ![Arrastre](docs/arrastre.png) ![Victoria](docs/victoria.png)
 ![Reglas](docs/reglas.png) ![Ranking](docs/ranking.png)
+
+**¿No se oye?** Pon la radio en una fuente multimedia (USB/SD/Bluetooth) en vez de FM o AUX, activa la mezcla del GPS si la tiene, y prueba `audio_siempre=1` en `Guinote.ini`. El juego deja en `Guinote-audio.txt` qué formatos de sonido acepta la radio.
 
 ## Reglas
 - Partida a 101: hasta 50 son malas, desde 51 buenas. Si nadie llega a 101 al acabar la mano, se juega **de vueltas** conservando los tantos y gana el primero que llegue.

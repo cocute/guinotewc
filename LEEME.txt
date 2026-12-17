@@ -1,4 +1,5 @@
 GUIÑOTE DE SOBREMESA CE - Guiñote a 101 contra rivales con voz, para la radio del coche (Windows CE)
+por Javier Gracia
 
 INSTALAR
 1. Copia la carpeta entera a la tarjeta de la radio, por ejemplo en \SDMemory\APPS\GUINOTE\
@@ -23,3 +24,14 @@ BOTONES DE ARRIBA
 
 La partida a medias y el ranking se guardan solos en Guinote.dat (junto al .exe).
 El volumen se cambia en Guinote.ini.
+
+SI NO SE OYE NADA
+-----------------
+1. Pon la radio en una fuente multimedia (USB, SD o música Bluetooth) en vez
+   de FM/AM o AUX, sube el volumen y vuelve al juego. En muchas radios el
+   audio de los programas solo sale por el canal multimedia/navegador.
+2. Si la radio tiene ajuste de "mezcla GPS", "monitor GPS" o volumen del
+   navegador, actívalo y súbelo.
+3. Pon audio_siempre=1 en Guinote.ini.
+4. Mira Guinote-audio.txt (lo crea el juego junto al .exe): dice qué formatos
+   de sonido ha aceptado la radio.
