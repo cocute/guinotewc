@@ -27,6 +27,14 @@ El volumen se cambia en Guinote.ini.
 
 SI NO SE OYE NADA
 -----------------
+Primero, el canal de audio: copia api5020.dll (la librería de JKD que ya
+tienes en la radio) junto a Guinote.exe con el nombre api5020_guinote.dll.
+Al abrir, el juego pone la radio en la fuente multimedia y quita el silencio,
+y al salir vuelve a la fuente que había. Todo lo que hace lo apunta en
+Guinote-api5020.txt (si no suena, mándame ese archivo y Guinote-audio.txt).
+Se configura en Guinote.ini (api5020_...). Con api5020=0 no se usa.
+
+Si sigue sin oírse:
 La radio tiene 4 salidas de sonido y el juego puede estar usando una que no
 llega a los altavoces. Para encontrar la buena:
 1. En Guinote.ini pon audio_prueba=1 y abre el juego.

@@ -3072,6 +3072,181 @@ static void *g_bits = NULL;
 static int g_bmpW = 0, g_bmpH = 0, g_x0, g_y0, g_apretado = 0, g_tic = 0, g_firma = 0;
 static DWORD g_ultIdle = 0;
 
+/* ============ api5020.dll: radios LG LAN5020 de Hyundai/Kia ============
+   La librería de JKD (JKDAPI5020) deja cambiar la fuente de audio de la radio.
+   El sonido de los programas solo sale por los altavoces con la fuente
+   multimedia (ASRC_MEDIA), así que al arrancar se pide esa fuente y se quita
+   el silencio; al salir se vuelve a la fuente que había.
+   No se usa la clase C++/MFC: se carga la DLL y se buscan sus funciones. */
+enum { ASRC_FMRADIO = 0, ASRC_AMRADIO, ASRC_CD, ASRC_MEDIA, ASRC_IPOD, ASRC_PHONE, ASRC_NAVI,
+       ASRC_AUX, ASRC_DAB, ASRC_INFO, ASRC_BELL, ASRC_BLUETOOTH, ASRC_MASTER };
+typedef int (*APIFN0)(void);
+typedef int (*APIFN1)(int);
+typedef int (*APIREG)(const WCHAR *, int);
+static HMODULE g_api = NULL;
+static int g_apiUsar = 1, g_apiFuente = ASRC_MEDIA, g_apiPausar = 1, g_apiRestaurar = 1, g_apiIndice = 285569;
+static int g_apiFuenteAnt = -1, g_apiCambiada = 0;
+static char g_apiClave[80] = "012asd@%h";
+static char g_apiLog[6000];
+static char *g_apiNom = NULL;        /* nombres exportados, separados por \0 */
+static int g_apiNNom = 0;
+
+static void apiLog(const char *a, int n)
+{
+    if (strlen(g_apiLog) > sizeof(g_apiLog) - 200) return;
+    cat(g_apiLog, a);
+    if (n != -99999) catInt(g_apiLog, n);
+}
+static void apiGuarda(void) { escribeArchivo("Guinote-api5020.txt", g_apiLog, (int)strlen(g_apiLog)); }
+
+static unsigned rd32(const unsigned char *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((unsigned)p[3] << 24); }
+/* lee la tabla de exportaciones del archivo de la DLL (formato PE) */
+static void apiExportaciones(const WCHAR *r)
+{
+    HANDLE f = CreateFileW(r, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    DWORD tam, n = 0;
+    unsigned char *b;
+    unsigned pe, nsec, opt, sec, exp, ex = 0, nn, an, i, k, tot = 0;
+    if (f == INVALID_HANDLE_VALUE) return;
+    tam = GetFileSize(f, NULL);
+    if (tam == 0xFFFFFFFF || tam > 8 * 1024 * 1024 || tam < 512) { CloseHandle(f); return; }
+    b = (unsigned char *)malloc(tam);
+    if (b && !ReadFile(f, b, tam, &n, NULL)) n = 0;
+    CloseHandle(f);
+    if (!b || n != tam) { free(b); return; }
+#define OFS(rva) ({ unsigned _o = 0xFFFFFFFF, _j; for (_j = 0; _j < nsec; _j++) { const unsigned char *s = b + sec + 40 * _j; \
+        unsigned va = rd32(s + 12), sz = rd32(s + 8) > rd32(s + 16) ? rd32(s + 8) : rd32(s + 16); \
+        if ((rva) >= va && (rva) < va + sz) { _o = (rva) - va + rd32(s + 20); break; } } _o; })
+    pe = rd32(b + 0x3C);
+    if (pe + 0x80 > tam || memcmp(b + pe, "PE\0\0", 4)) { free(b); return; }
+    nsec = b[pe + 6] | (b[pe + 7] << 8);
+    opt = pe + 24;
+    sec = opt + (b[pe + 20] | (b[pe + 21] << 8));
+    exp = rd32(b + opt + 96);
+    if (exp) ex = OFS(exp);
+    if (!exp || ex == 0xFFFFFFFF || ex + 40 > tam) { free(b); return; }
+    nn = rd32(b + ex + 24);
+    an = OFS(rd32(b + ex + 32));
+    if (an == 0xFFFFFFFF || nn > 2000) { free(b); return; }
+    for (i = 0; i < nn; i++) {
+        unsigned o = an + 4 * i < tam ? OFS(rd32(b + an + 4 * i)) : 0xFFFFFFFF;
+        if (o < tam) tot += (unsigned)strlen((char *)b + o) + 1;
+    }
+    g_apiNom = (char *)malloc(tot + 1);
+    if (g_apiNom) {
+        for (i = 0, k = 0; i < nn; i++) {
+            unsigned o = an + 4 * i < tam ? OFS(rd32(b + an + 4 * i)) : 0xFFFFFFFF;
+            if (o < tam) { strcpy(g_apiNom + k, (char *)b + o); k += (unsigned)strlen((char *)b + o) + 1; g_apiNNom++; }
+        }
+    }
+#undef OFS
+    free(b);
+}
+/* busca una función por su nombre, tal cual o decorado por C++ (?Nombre@@...) */
+static FARPROC apiFn(const char *nombre, int *esCString)
+{
+    const char *real = nombre, *q;
+    int i, l = (int)strlen(nombre);
+    FARPROC fp;
+    WCHAR w[200];
+    if (esCString) *esCString = 0;
+    for (i = 0, q = g_apiNom; q && i < g_apiNNom; i++, q += strlen(q) + 1) {
+        const char *s = strstr(q, nombre);
+        if (s && (s == q || s[-1] == '?' || s[-1] == '_') && (s[l] == 0 || s[l] == '@')) { real = q; break; }
+    }
+    if (esCString && (strstr(real, "CString") || strstr(real, "ATL@@"))) *esCString = 1;
+#ifdef UNDER_CE
+    u8a16(real, (int)strlen(real), w, 199);
+    fp = GetProcAddressW(g_api, w);
+#else
+    (void)w;
+    fp = GetProcAddress(g_api, real);
+#endif
+    return fp;
+}
+static int apiLlama0(const char *nombre)
+{
+    APIFN0 f = (APIFN0)apiFn(nombre, NULL);
+    int r;
+    apiLog(nombre, -99999);
+    if (!f) { apiLog(": no está en la librería\r\n", -99999); apiGuarda(); return -9999; }
+    apiGuarda();                                    /* por si se cuelga aquí */
+    r = f();
+    apiLog(" -> ", r); apiLog("\r\n", -99999); apiGuarda();
+    return r;
+}
+static int apiLlama1(const char *nombre, int a)
+{
+    APIFN1 f = (APIFN1)apiFn(nombre, NULL);
+    int r;
+    apiLog(nombre, -99999); apiLog("(", a); apiLog(")", -99999);
+    if (!f) { apiLog(": no está en la librería\r\n", -99999); apiGuarda(); return -9999; }
+    apiGuarda();
+    r = f(a);
+    apiLog(" -> ", r); apiLog("\r\n", -99999); apiGuarda();
+    return r;
+}
+static void apiArranca(void)
+{
+    static const WCHAR *fijas[] = { L"api5020.dll", L"\\SDMemory\\api5020.dll", L"\\SDMemory\\Apps\\Common\\api5020.dll",
+        L"\\SDMemory\\Apps\\JKDLauncher\\api5020.dll", L"\\MD\\api5020.dll", L"\\MMCMemory\\Storage card\\System\\api5020.dll" };
+    WCHAR r[MAX_PATH + 130];
+    char t[MAX_PATH + 10];
+    int i, cs = 0;
+    g_apiLog[0] = 0;
+    apiLog("Guiñote CE - api5020.dll\r\n", -99999);
+    if (!g_apiUsar) { apiLog("api5020=0: no se usa\r\n", -99999); apiGuarda(); return; }
+    ruta("api5020_guinote.dll", r); g_api = LoadLibraryW(r);
+    if (!g_api) { ruta("api5020.dll", r); g_api = LoadLibraryW(r); }
+    for (i = 0; !g_api && i < 6; i++) g_api = LoadLibraryW(fijas[i]);
+    if (!g_api) {
+        apiLog("No se encuentra api5020.dll (cópiala junto a Guinote.exe como api5020_guinote.dll)\r\n", -99999);
+        apiGuarda(); return;
+    }
+    r[0] = 0; GetModuleFileNameW(g_api, r, MAX_PATH);
+    for (i = 0; r[i] && i < MAX_PATH; i++) t[i] = r[i] < 128 ? (char)r[i] : '?';
+    t[i] = 0;
+    apiLog("Cargada: ", -99999); apiLog(t, -99999); apiLog("\r\n", -99999);
+    apiExportaciones(r);
+    apiLog("Funciones exportadas: ", g_apiNNom); apiLog("\r\n", -99999);
+    {   const char *q = g_apiNom;
+        for (i = 0; q && i < g_apiNNom; i++, q += strlen(q) + 1) { apiLog("  ", -99999); apiLog(q, -99999); apiLog("\r\n", -99999); }
+    }
+    apiGuarda();
+    apiLlama0("API_Version");
+    apiLlama0("API_Devel");
+    {   APIREG f = (APIREG)apiFn("API_Register", &cs);
+        apiLog("API_Register(\"", -99999); apiLog(g_apiClave, -99999); apiLog("\", ", g_apiIndice); apiLog(")", -99999);
+        if (!f) apiLog(": no está en la librería\r\n", -99999);
+        else if (cs) apiLog(": pide un CString de MFC, no se llama\r\n", -99999);
+        else {
+            WCHAR k[80];
+            int n = u8a16(g_apiClave, (int)strlen(g_apiClave), k, 79), res;
+            k[n] = 0;
+            apiGuarda();
+            res = f(k, g_apiIndice);
+            apiLog(" -> ", res); apiLog("\r\n", -99999);
+        }
+        apiGuarda();
+    }
+    g_apiFuenteAnt = apiLlama0("Audio_CurrentSource");
+    if (g_apiFuente >= 0 && g_apiFuente != g_apiFuenteAnt) {
+        if (apiLlama1("Audio_ChangeSource", g_apiFuente) > 0) g_apiCambiada = 1;
+    }
+    apiLlama0("Audio_IsMuted");
+    apiLlama1("Audio_SetMute", 0);
+    if (g_apiPausar && g_apiFuente == ASRC_MEDIA) apiLlama0("Media_Pause");
+    apiLlama0("Audio_CurrentSource");
+    apiLlama0("Audio_IsMuted");
+}
+static void apiCierra(void)
+{
+    if (g_api && g_apiRestaurar && g_apiCambiada && g_apiFuenteAnt >= 0 && g_apiFuenteAnt <= ASRC_MASTER) {
+        apiLog("Al salir: ", -99999);
+        apiLlama1("Audio_ChangeSource", g_apiFuenteAnt);
+    }
+}
+
 static void leeConfig(void)
 {
     static char t[2048];
@@ -3096,6 +3271,17 @@ static void leeConfig(void)
                 else if (!strncmp(p, "audio_siempre", 13)) g_audioSiempre = atoi(v);
                 else if (!strncmp(p, "audio_salida", 12)) g_iniSalida = (*v >= '0' && *v <= '9') ? atoi(v) : -1;
                 else if (!strncmp(p, "audio_prueba", 12)) g_audioPrueba = atoi(v);
+                else if (!strncmp(p, "api5020_fuente", 14)) g_apiFuente = (*v >= '0' && *v <= '9') ? atoi(v) : -1;
+                else if (!strncmp(p, "api5020_clave", 13)) {
+                    int j = 0;
+                    while (v[j] && v[j] != '\r' && j < (int)sizeof(g_apiClave) - 1) { g_apiClave[j] = v[j]; j++; }
+                    while (j > 0 && (g_apiClave[j - 1] == ' ' || g_apiClave[j - 1] == '\t')) j--;
+                    g_apiClave[j] = 0;
+                }
+                else if (!strncmp(p, "api5020_indice", 14)) g_apiIndice = atoi(v);
+                else if (!strncmp(p, "api5020_pausar", 14)) g_apiPausar = atoi(v);
+                else if (!strncmp(p, "api5020_restaurar", 17)) g_apiRestaurar = atoi(v);
+                else if (!strncmp(p, "api5020", 7) && (p[7] == ' ' || p[7] == '=')) g_apiUsar = atoi(v);
             }
         }
         p = fin;
@@ -3235,6 +3421,7 @@ static LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp)
         KillTimer(hw, ID_TIMER);
         paraVoz();
         audioCierra();
+        apiCierra();
         PostQuitMessage(0);
         return 0;
     }
@@ -3278,6 +3465,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR cmd, int show)
                              0, 0, W, H, NULL, NULL, hInst, NULL);
 #endif
     if (!g_hwnd) return 1;
+    apiArranca();
     if (!cargaDatos()) newGame(1);
     if (g_audioSiempre && !g_mudo) audioArranca();
     if (g_audioPrueba) later(pruebaSalida, 0, 1500);

@@ -12,7 +12,7 @@
 ![Arrastre](docs/arrastre.png) ![Victoria](docs/victoria.png)
 ![Reglas](docs/reglas.png) ![Ranking](docs/ranking.png)
 
-**¿No se oye?** La radio tiene varias salidas de sonido. Pon `audio_prueba=1` en `Guinote.ini`: el juego suena por cada salida (la N da N+1 pitidos). Luego pon la que se oyó en `audio_salida=`. Si no se oye ninguna, prueba con la radio en una fuente multimedia (USB/SD/Bluetooth).
+**¿No se oye?** En las radios LG LAN5020 de Hyundai/Kia el sonido de los programas solo sale con la fuente multimedia. Copia `api5020.dll` (librería JKDAPI5020) junto a `Guinote.exe` como `api5020_guinote.dll`. El juego cambia a esa fuente al abrir y vuelve a la anterior al salir (registro en `Guinote-api5020.txt`). Si aun así no suena: La radio tiene varias salidas de sonido. Pon `audio_prueba=1` en `Guinote.ini`: el juego suena por cada salida (la N da N+1 pitidos). Luego pon la que se oyó en `audio_salida=`. Si no se oye ninguna, prueba con la radio en una fuente multimedia (USB/SD/Bluetooth).
 
 ## Reglas
 - Partida a 101: hasta 50 son malas, desde 51 buenas. Si nadie llega a 101 al acabar la mano, se juega **de vueltas** conservando los tantos y gana el primero que llegue.

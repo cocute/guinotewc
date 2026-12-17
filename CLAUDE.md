@@ -16,6 +16,7 @@ Guiñote a 101 contra rivales con voz, nativo Win32 en C (`app/guinote.c`, un so
 - Capa de dibujo GDI (solo primitivas de CE) + cairo (`-DPREVIEW`). El fondo es un DIB de 16 bits (RGB565) y las imágenes se pintan a mano (`d_img`, `d_velo`); clave transparente 0xF81F.
 - Textos UTF-8 en el código; se convierten a UTF-16 al dibujar. Nada de `swprintf`/`sprintf` (se usan `cat`/`catInt`).
 - Audio: mezclador propio con `waveOut` (22050 Hz mono), se abre solo mientras suena algo. Voces WAV IMA ADPCM decodificadas por la app.
+- Canal de audio de la radio (LG LAN5020, Hyundai/Kia): el sonido de los programas solo sale con la fuente multimedia. `apiArranca()` carga `api5020.dll` (JKDAPI5020, sin la clase MFC: LoadLibrary + GetProcAddress, nombres leídos de la tabla de exportaciones). Llama a API_Register, Audio_ChangeSource(ASRC_MEDIA=3), Audio_SetMute(0) y Media_Pause, y lo apunta en Guinote-api5020.txt. `apiCierra()` restaura la fuente al salir. La salida waveOut se puede elegir con audio_salida/audio_prueba.
 - `./preview prueba N` simula partidas y comprueba que las cartas cuadran y que cada mano suma 130 + cantes.
 
 ## Compilación (GitHub Actions)
