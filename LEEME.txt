@@ -32,7 +32,8 @@ tienes en la radio) junto a Guinote.exe con el nombre api5020_guinote.dll.
 Al abrir, el juego pone la radio en la fuente multimedia y quita el silencio,
 y al salir vuelve a la fuente que había. Todo lo que hace lo apunta en
 Guinote-api5020.txt (si no suena, mándame ese archivo y Guinote-audio.txt).
-Se configura en Guinote.ini (api5020_...). Con api5020=0 no se usa.
+La clave e índice de la librería (te los da su autor) van en Guinote.ini,
+en api5020_clave y api5020_indice. Con api5020=0 no se usa.
 
 Si sigue sin oírse:
 La radio tiene 4 salidas de sonido y el juego puede estar usando una que no

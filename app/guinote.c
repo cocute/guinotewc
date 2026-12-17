@@ -3084,9 +3084,9 @@ typedef int (*APIFN0)(void);
 typedef int (*APIFN1)(int);
 typedef int (*APIREG)(const WCHAR *, int);
 static HMODULE g_api = NULL;
-static int g_apiUsar = 1, g_apiFuente = ASRC_MEDIA, g_apiPausar = 1, g_apiRestaurar = 1, g_apiIndice = 285569;
+static int g_apiUsar = 1, g_apiFuente = ASRC_MEDIA, g_apiPausar = 1, g_apiRestaurar = 1, g_apiIndice = 0;
 static int g_apiFuenteAnt = -1, g_apiCambiada = 0;
-static char g_apiClave[80] = "012asd@%h";
+static char g_apiClave[80] = "";
 static char g_apiLog[6000];
 static char *g_apiNom = NULL;        /* nombres exportados, separados por \0 */
 static int g_apiNNom = 0;
@@ -3216,8 +3216,9 @@ static void apiArranca(void)
     apiLlama0("API_Version");
     apiLlama0("API_Devel");
     {   APIREG f = (APIREG)apiFn("API_Register", &cs);
-        apiLog("API_Register(\"", -99999); apiLog(g_apiClave, -99999); apiLog("\", ", g_apiIndice); apiLog(")", -99999);
+        apiLog("API_Register(clave de ", (int)strlen(g_apiClave)); apiLog(" letras, ", g_apiIndice); apiLog(")", -99999);
         if (!f) apiLog(": no está en la librería\r\n", -99999);
+        else if (!g_apiClave[0]) apiLog(": falta api5020_clave en Guinote.ini, no se llama\r\n", -99999);
         else if (cs) apiLog(": pide un CString de MFC, no se llama\r\n", -99999);
         else {
             WCHAR k[80];
