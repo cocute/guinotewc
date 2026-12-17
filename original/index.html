@@ -1,0 +1,167 @@
+﻿<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#12231e">
+  <meta name="description" content="Guiñote a 101 contra rivales con voz: cantes, arrastre, cambio del siete y vueltas.">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Guiñote">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="assets/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="assets/icon-192.png">
+  <title>Guiñote de Sobremesa</title>
+  <link rel="stylesheet" href="style.css?v=8">
+</head>
+<body>
+  <main class="game-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">G</span>
+        <span><span class="brand-title">Guiñote</span><span class="brand-sub">DE SOBREMESA</span></span>
+      </div>
+      <div class="top-actions">
+        <button class="icon-btn svg-btn" id="appBtn" hidden aria-label="Instalar como app" title="Instalar como app">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path class="app-install" d="M12 3v11m-4-4 4 4 4-4M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2"/><path class="app-full" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>
+          </svg>
+        </button>
+        <button class="icon-btn sound-btn" id="soundBtn" aria-label="Silenciar sonido" title="Silenciar sonido">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 9h4l5-4v14l-5-4H3z"/><path class="sound-waves" d="M16 9a5 5 0 0 1 0 6m3-9a9 9 0 0 1 0 12"/><path class="sound-cross" d="m16 10 5 5m0-5-5 5"/>
+          </svg>
+        </button>
+        <button class="icon-btn svg-btn voice-btn" id="voiceBtn" aria-label="Silenciar voces" title="Silenciar voces">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 5h16v11H9l-5 4z"/><path class="voice-dots" d="M8.5 10.5h.01M12 10.5h.01M15.5 10.5h.01" stroke-width="2.6"/><path class="voice-cross" d="m3 3 18 18"/>
+          </svg>
+        </button>
+        <button class="icon-btn svg-btn" id="rankingBtn" aria-label="Ver ranking" title="Ranking">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 4h8v5a4 4 0 0 1-8 0zM8 6H5v1a3 3 0 0 0 3 3m8-4h3v1a3 3 0 0 1-3 3M12 13v4m-4 3h8l-1-3H9z"/>
+          </svg>
+        </button>
+        <button class="icon-btn" id="rulesBtn" aria-label="Ver reglas">?</button>
+        <button class="new-btn" id="newGameBtn" aria-label="Nueva partida" title="Nueva partida"><span aria-hidden="true">↻</span> <span class="wide-label">Nueva partida</span><span class="compact-label">Nueva</span></button>
+      </div>
+    </header>
+
+    <section class="table" id="table" aria-label="Mesa de juego">
+      <div class="score-panel" aria-label="Marcador">
+        <div class="score-person opponent-score">
+          <span class="status-dot" aria-hidden="true"></span>
+          <div><small id="scoreRival">Rival</small><strong id="cpuScore">0</strong><em class="tally" id="cpuTally">malas</em></div>
+        </div>
+        <div class="score-divider"><span id="handLabel">Baza</span><b id="trickCount">1 / 20</b></div>
+        <div class="score-person player-score">
+          <div><small>Tú</small><strong id="playerScore">0</strong><em class="tally" id="playerTally">malas</em></div>
+          <span class="status-dot" aria-hidden="true"></span>
+        </div>
+      </div>
+
+      <div class="opponent-zone">
+        <div id="rivalPortrait" class="rival-portrait" aria-hidden="true"><span id="rivalInitial"></span><img id="rivalImage" alt=""><span class="rival-emote" id="rivalEmote"></span></div>
+        <div class="rival-info">
+          <div class="rival-name-row"><strong id="rivalName"></strong><span class="talk-bars" aria-hidden="true"><i></i><i></i><i></i></span> <span id="rivalRole"></span></div>
+          <p id="rivalLine"></p>
+        </div>
+        <div class="rival-hand">
+          <div class="opponent-hand" id="cpuHand" aria-hidden="true"></div>
+          <span class="hand-count" id="cpuCardsLabel">6 cartas</span>
+        </div>
+      </div>
+
+      <div class="play-zone">
+        <div class="play-place"><span class="slot-label" id="slotRival">Rival</span><div class="played-slot" id="cpuSlot" aria-label="Carta del rival"></div></div>
+        <div class="deck-zone">
+          <div class="deck" id="deck"><span class="deck-count" id="deckCount">28</span></div>
+          <div class="trump-wrap">
+            <div id="trumpCard"></div><span class="slot-label">Triunfo</span><strong id="trumpSuit"></strong>
+          </div>
+        </div>
+        <div class="play-place"><span class="slot-label">Tú</span><div class="played-slot" id="playerSlot" aria-label="Tu carta jugada"></div></div>
+      </div>
+
+      <div class="turn-panel">
+        <div class="message" id="message" role="status" aria-atomic="true"><span>Tu turno</span><small>Elige una carta</small></div>
+        <div class="cante-actions" id="canteActions" hidden role="group" aria-label="Opciones de cante"></div>
+      </div>
+
+      <div class="player-zone">
+        <div class="hand-heading"><h1>Tu mano</h1><span class="hand-count" id="playerCardsLabel">6 cartas</span></div>
+        <div class="player-hand" id="playerHand" aria-label="Tus cartas"></div>
+      </div>
+
+      <footer class="table-footer">
+        <p id="phaseLabel">Fase libre · cualquier palo</p>
+        <p id="lastTrick"></p>
+      </footer>
+    </section>
+  </main>
+
+  <dialog id="rulesDialog" aria-labelledby="rulesTitle">
+    <button class="close-dialog" id="closeRules" aria-label="Cerrar">×</button>
+    <h2 id="rulesTitle">Cómo se juega</h2>
+    <div class="rules-grid">
+      <article><h3>Partida a 101</h3><p>Los primeros 50 tantos son <b>malas</b>; desde 51 estás en <b>buenas</b>. Si al acabar la mano alguien llega a 101, gana quien más tenga (en empate, quien hizo la última baza).</p></article>
+      <article><h3>De vueltas</h3><p>Si nadie llega a 101, se juega otra mano <b>conservando los tantos</b>. De vueltas, el primero que alcance 101 se va y gana en ese momento.</p></article>
+      <article><h3>Gana bazas</h3><p>El triunfo vence a los demás palos. Si no hay triunfo, manda el palo de salida. Quien gana abre la siguiente baza.</p></article>
+      <article><h3>Suma tantos</h3><p>As 11 · Tres 10 · Rey 4 · Sota 3 · Caballo 2. Cada mano reparte 120 tantos y la última baza vale 10 más: las diez de últimas.</p></article>
+      <article><h3>Canta</h3><p>Tras ganar una baza y antes de robar, puedes cantar si tienes Rey y Sota del mismo palo: 40 en triunfo y 20 en otro palo, una vez por palo.</p></article>
+      <article><h3>Cambia el siete</h3><p>Si ganas una baza con cartas en el mazo y tienes el 7 de triunfo, puedes cambiarlo por la carta de triunfo que está a la vista.</p></article>
+      <article><h3>El arrastre</h3><p>Al agotarse el mazo, juega del palo de salida y supera la carta si puedes. Si no tienes ese palo, juega un triunfo si lo tienes.</p></article>
+    </div>
+    <button class="primary-btn" id="playBtn">Entendido, a jugar</button>
+  </dialog>
+
+  <dialog id="rankingDialog" aria-labelledby="rankingTitle">
+    <button class="close-dialog" id="closeRanking" aria-label="Cerrar">×</button>
+    <h2 id="rankingTitle">Tu ranking</h2>
+    <div class="rank-stats" id="rankStats"></div>
+    <h3 class="rank-heading">Contra cada rival</h3>
+    <ol class="rank-rivals" id="rankRivals"></ol>
+    <h3 class="rank-heading">Últimas partidas</h3>
+    <ul class="rank-history" id="rankHistory"></ul>
+    <div class="rank-actions">
+      <button class="link-btn" id="resetRanking">Borrar ranking</button>
+      <button class="primary-btn" id="closeRanking2">Seguir jugando</button>
+    </div>
+  </dialog>
+
+  <dialog id="installDialog" aria-labelledby="installTitle">
+    <button class="close-dialog" id="closeInstall" aria-label="Cerrar">×</button>
+    <h2 id="installTitle">Instálalo en tu iPhone</h2>
+    <ol class="install-steps">
+      <li>Pulsa el botón <b>Compartir</b> de Safari (el cuadrado con la flecha hacia arriba).</li>
+      <li>Elige <b>Añadir a pantalla de inicio</b>.</li>
+      <li>Abre <b>Guiñote</b> desde su icono: se juega a pantalla completa y sin conexión.</li>
+    </ol>
+    <button class="primary-btn" id="okInstall">Entendido</button>
+  </dialog>
+
+  <div class="result-overlay" id="resultOverlay" hidden>
+    <section class="result-card" role="dialog" aria-modal="true" aria-labelledby="resultTitle">
+      <span class="result-icon" id="resultIcon" aria-hidden="true">🏆</span>
+      <h2 id="resultTitle">¡Victoria!</h2>
+      <div class="final-score"><span>Tú <b id="finalPlayer">0</b></span><i>—</i><span><b id="finalCpu">0</b> <span id="finalRival">Rival</span></span></div>
+      <p id="resultText"></p>
+      <p class="result-record" id="resultRecord"></p>
+      <button class="primary-btn" id="againBtn">Nueva partida</button>
+    </section>
+  </div>
+  <audio id="rivalVoice" preload="none" playsinline hidden></audio>
+  <script src="rivals.js?v=8"></script>
+  <script src="audio.js?v=8"></script>
+  <script src="fx.js?v=8"></script>
+  <script src="game.js?v=8"></script>
+  <script src="app.js?v=8"></script>
+  <script>
+    if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+      addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+    }
+  </script>
+</body>
+</html>

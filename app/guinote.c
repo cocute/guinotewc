@@ -1,0 +1,3154 @@
+/*
+ * Guiñote de Sobremesa CE - guiñote a 101 contra rivales con voz
+ * para la radio del coche: Windows Embedded Compact 7 (Win32 nativo, ARM).
+ * También compila para Windows de PC (ventana de 800x480).
+ *
+ * Es la adaptación del juego web "Guiñote de Sobremesa" (carpeta original/):
+ * mismas reglas, misma inteligencia del rival, mismas frases y voces.
+ *
+ *   graficos.bin  cartas, reverso y retratos (lo genera herramientas/graficos.py);
+ *                 va dentro del .exe como recurso.
+ *   voces\        frases de los rivales en WAV (herramientas/voces.sh); opcional.
+ *   Guinote.ini   configuración (volumen, voces...).
+ *   Guinote.dat   lo escribe la app: ranking, preferencias y partida a medias.
+ *
+ * Compilando con -DPREVIEW (Linux + cairo) genera capturas PNG con el mismo
+ * código de dibujo y simula partidas para probar las reglas:
+ *     ./preview 800 480 salida.png ESCENA [semilla]
+ *     ./preview prueba [partidas]
+ *
+ * Igual que EstacionCE y ResultadosCE: solo primitivas GDI que existen en
+ * Windows CE (nada de Arc/Pie/GradientFill/MoveToEx) y nada de swprintf.
+ * Los textos son UTF-8 en el código y se convierten al dibujar.
+ */
+
+#include <string.h>
+#include <stdlib.h>
+#include <math.h>
+
+#ifdef PREVIEW
+#include <stdio.h>
+#include <cairo/cairo.h>
+typedef unsigned long COLORREF;
+typedef unsigned long DWORD;
+#define RGB(r,g,b) ((COLORREF)(((r)&255)|(((g)&255)<<8)|(((b)&255)<<16)))
+#define GetRValue(c) ((int)((c)&255))
+#define GetGValue(c) ((int)(((c)>>8)&255))
+#define GetBValue(c) ((int)(((c)>>16)&255))
+#else
+#include <windows.h>
+#include <mmsystem.h>
+#endif
+
+#include "frases.h"
+
+#define PI 3.14159265358979
+
+/* ======================= colores (los del juego web) ======================= */
+
+#define C_FONDO1   RGB(38, 61, 50)
+#define C_FONDO2   RGB(14, 25, 21)
+#define C_PANEL    RGB(25, 48, 40)
+#define C_PANEL2   RGB(19, 36, 30)
+#define C_PULSADO  RGB(52, 84, 70)
+#define C_BORDE    RGB(78, 88, 66)
+#define C_CREMA    RGB(252, 241, 218)
+#define C_PAPEL    RGB(246, 236, 215)
+#define C_TINTA    RGB(32, 52, 43)
+#define C_ORO      RGB(240, 199, 122)
+#define C_ORO2     RGB(214, 173, 102)
+#define C_SUAVE    RGB(198, 214, 201)
+#define C_GRIS     RGB(140, 160, 150)
+#define C_BUENAS   RGB(143, 227, 154)
+#define C_ROJO     RGB(214, 84, 70)
+#define C_VERDE    RGB(80, 170, 100)
+#define C_NEGRO    RGB(8, 14, 12)
+#define C_DORSO    RGB(138, 51, 56)
+
+static const char *PALO_NOMBRE[4] = { "Oros", "Copas", "Espadas", "Bastos" };
+static const COLORREF PALO_COLOR[4] = { RGB(193, 138, 22), RGB(164, 45, 45), RGB(64, 107, 122), RGB(81, 119, 58) };
+static const char *RANGO_NOMBRE[10] = { "As", "Dos", "Tres", "Cuatro", "Cinco", "Seis", "Siete", "Sota", "Caballo", "Rey" };
+static const char *RANGO_MINUS[10] = { "as", "dos", "tres", "cuatro", "cinco", "seis", "siete", "sota", "caballo", "rey" };
+
+/* ======================= cadenas UTF-8 ======================= */
+
+static void cat(char *d, const char *s) { strcat(d, s); }
+static void catInt(char *d, int v)
+{
+    char t[16]; int i = 0, neg = v < 0;
+    unsigned u = neg ? (unsigned)(-v) : (unsigned)v;
+    do { t[i++] = (char)('0' + u % 10); u /= 10; } while (u);
+    d += strlen(d);
+    if (neg) *d++ = '-';
+    while (i) *d++ = t[--i];
+    *d = 0;
+}
+/* número de letras (no de bytes) de un texto UTF-8 */
+static int letras(const char *s) { int n = 0; while (*s) { if ((*s & 0xC0) != 0x80) n++; s++; } return n; }
+
+/* ======================= capa de dibujo ======================= */
+
+static int g_W = 800, g_H = 480;
+static int g_esc = 100;                 /* escala en % respecto a 800x480 */
+#define S(v) ((v) * g_esc / 100)
+
+/* píxeles del fondo de pantalla (RGB565) para pintar imágenes y sombras a mano */
+static unsigned short *g_px = NULL;     /* fila 0 */
+static int g_paso = 0;                  /* píxeles por fila (negativo si el DIB va de abajo a arriba) */
+#define RGB565(c) ((unsigned short)(((GetRValue(c) >> 3) << 11) | ((GetGValue(c) >> 2) << 5) | (GetBValue(c) >> 3)))
+#define CLAVE 0xF81F
+
+#ifdef PREVIEW
+static cairo_t *cr;
+static cairo_surface_t *g_sf;
+static void pix_ini(void) { cairo_surface_flush(g_sf); }
+static void pix_fin(void) { cairo_surface_mark_dirty(g_sf); }
+static void col(COLORREF c)
+{ cairo_set_source_rgb(cr, GetRValue(c)/255.0, GetGValue(c)/255.0, GetBValue(c)/255.0); }
+static void d_rect(int x, int y, int w, int h, COLORREF c)
+{ if (w <= 0 || h <= 0) return; cairo_new_path(cr); col(c); cairo_rectangle(cr, x, y, w, h); cairo_fill(cr); }
+static void d_rrect(int x, int y, int w, int h, int r, COLORREF c)
+{
+    if (w <= 0 || h <= 0) return;
+    if (r > w / 2) r = w / 2;
+    if (r > h / 2) r = h / 2;
+    if (r < 1) { d_rect(x, y, w, h, c); return; }
+    cairo_new_path(cr); col(c); cairo_new_sub_path(cr);
+    cairo_arc(cr, x+w-r, y+r, r, -PI/2, 0);   cairo_arc(cr, x+w-r, y+h-r, r, 0, PI/2);
+    cairo_arc(cr, x+r, y+h-r, r, PI/2, PI);   cairo_arc(cr, x+r, y+r, r, PI, 3*PI/2);
+    cairo_close_path(cr); cairo_fill(cr);
+}
+static void d_ellipse(int x, int y, int w, int h, COLORREF c)
+{
+    if (w <= 0 || h <= 0) return;
+    cairo_new_path(cr); col(c); cairo_save(cr); cairo_translate(cr, x + w/2.0, y + h/2.0);
+    cairo_scale(cr, w/2.0, h/2.0); cairo_arc(cr, 0, 0, 1, 0, 2*PI); cairo_restore(cr); cairo_fill(cr);
+}
+static void d_ring(int cx, int cy, int r, int t, COLORREF c)
+{ cairo_new_path(cr); col(c); cairo_set_line_width(cr, t); cairo_arc(cr, cx, cy, r, 0, 2*PI); cairo_stroke(cr); }
+static void d_poly(const int *px, const int *py, int n, COLORREF c)
+{
+    int i; cairo_new_path(cr); col(c); cairo_move_to(cr, px[0], py[0]);
+    for (i = 1; i < n; i++) cairo_line_to(cr, px[i], py[i]);
+    cairo_close_path(cr); cairo_fill(cr);
+}
+static void d_line(int x1, int y1, int x2, int y2, int t, COLORREF c)
+{
+    cairo_new_path(cr); col(c); cairo_set_line_width(cr, t); cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_move_to(cr, x1, y1); cairo_line_to(cr, x2, y2); cairo_stroke(cr);
+}
+static void fuente(int alto, int negrita)
+{
+    cairo_select_font_face(cr, "DejaVu Sans", CAIRO_FONT_SLANT_NORMAL,
+                           negrita ? CAIRO_FONT_WEIGHT_BOLD : CAIRO_FONT_WEIGHT_NORMAL);
+    cairo_set_font_size(cr, alto);
+}
+static int d_medirN(const char *s, int n, int alto, int negrita)
+{
+    char u[1024]; cairo_text_extents_t e;
+    if (n > 1000) n = 1000;
+    memcpy(u, s, n); u[n] = 0;
+    fuente(alto, negrita);
+    cairo_text_extents(cr, u, &e);
+    return (int)(e.x_advance + 0.5);
+}
+static void d_text1(int x, int y, int w, int h, const char *s, int alto, int negrita, COLORREF c, int al)
+{
+    cairo_text_extents_t e; cairo_font_extents_t fe; double tx;
+    fuente(alto, negrita);
+    cairo_text_extents(cr, s, &e); cairo_font_extents(cr, &fe);
+    tx = al == 0 ? x : al == 1 ? x + (w - e.x_advance)/2 : x + w - e.x_advance;
+    cairo_new_path(cr); col(c); cairo_move_to(cr, tx, y + h/2.0 + (fe.ascent - fe.descent)/2);
+    cairo_show_text(cr, s);
+}
+#else
+static HDC g_dc;
+static void pix_ini(void)
+{
+#ifndef UNDER_CE
+    GdiFlush();
+#endif
+}
+static void pix_fin(void) { }
+static void d_rect(int x, int y, int w, int h, COLORREF c)
+{
+    RECT r; HBRUSH b;
+    if (w <= 0 || h <= 0) return;
+    b = CreateSolidBrush(c);
+    r.left = x; r.top = y; r.right = x + w; r.bottom = y + h;
+    FillRect(g_dc, &r, b); DeleteObject(b);
+}
+static void selFill(COLORREF c, HBRUSH *b, HGDIOBJ *ob, HGDIOBJ *op)
+{
+    *b = CreateSolidBrush(c);
+    *ob = SelectObject(g_dc, *b);
+    *op = SelectObject(g_dc, GetStockObject(NULL_PEN));
+}
+static void unselFill(HBRUSH b, HGDIOBJ ob, HGDIOBJ op)
+{ SelectObject(g_dc, ob); SelectObject(g_dc, op); DeleteObject(b); }
+static void d_rrect(int x, int y, int w, int h, int r, COLORREF c)
+{
+    HBRUSH b; HGDIOBJ ob, op;
+    if (w <= 0 || h <= 0) return;
+    if (r > w / 2) r = w / 2;
+    if (r > h / 2) r = h / 2;
+    if (r < 1) { d_rect(x, y, w, h, c); return; }
+    selFill(c, &b, &ob, &op); RoundRect(g_dc, x, y, x+w+1, y+h+1, 2*r, 2*r); unselFill(b, ob, op);
+}
+static void d_ellipse(int x, int y, int w, int h, COLORREF c)
+{
+    HBRUSH b; HGDIOBJ ob, op;
+    if (w <= 0 || h <= 0) return;
+    selFill(c, &b, &ob, &op); Ellipse(g_dc, x, y, x+w+1, y+h+1); unselFill(b, ob, op);
+}
+static void d_poly(const int *px, const int *py, int n, COLORREF c)
+{
+    POINT p[64]; int i; HBRUSH b; HGDIOBJ ob, op;
+    for (i = 0; i < n && i < 64; i++) { p[i].x = px[i]; p[i].y = py[i]; }
+    selFill(c, &b, &ob, &op); Polygon(g_dc, p, i); unselFill(b, ob, op);
+}
+static void d_ring(int cx, int cy, int r, int t, COLORREF c)
+{
+    HPEN p = CreatePen(PS_SOLID, t, c);
+    HGDIOBJ op = SelectObject(g_dc, p), ob = SelectObject(g_dc, GetStockObject(NULL_BRUSH));
+    Ellipse(g_dc, cx - r, cy - r, cx + r, cy + r);
+    SelectObject(g_dc, op); SelectObject(g_dc, ob); DeleteObject(p);
+}
+static void d_line(int x1, int y1, int x2, int y2, int t, COLORREF c)
+{
+    POINT p[2]; HPEN pen = CreatePen(PS_SOLID, t, c); HGDIOBJ op = SelectObject(g_dc, pen);
+    p[0].x = x1; p[0].y = y1; p[1].x = x2; p[1].y = y2;
+    Polyline(g_dc, p, 2);
+    SelectObject(g_dc, op); DeleteObject(pen);
+}
+/* UTF-8 -> UTF-16 */
+static int u8a16(const char *s, int n, WCHAR *d, int max)
+{
+    int o = 0;
+    const unsigned char *p = (const unsigned char *)s, *fin = p + n;
+    while (p < fin && o < max - 1) {
+        unsigned c = *p++;
+        if (c >= 0xE0 && p + 2 <= fin) { c = ((c & 15) << 12) | ((p[0] & 63) << 6) | (p[1] & 63); p += 2; }
+        else if (c >= 0xC0 && p < fin) { c = ((c & 31) << 6) | (*p & 63); p++; }
+        d[o++] = (WCHAR)c;
+    }
+    d[o] = 0;
+    return o;
+}
+/* cache de fuentes: crear una fuente en cada texto es lento en la radio */
+static struct { int alto, negrita; HFONT f; } g_fuentes[24];
+static int g_nfuentes = 0;
+static HFONT fuente(int alto, int negrita)
+{
+    int i;
+    LOGFONTW lf;
+    for (i = 0; i < g_nfuentes; i++)
+        if (g_fuentes[i].alto == alto && g_fuentes[i].negrita == negrita) return g_fuentes[i].f;
+    memset(&lf, 0, sizeof(lf));
+    lf.lfHeight = -alto; lf.lfWeight = negrita ? FW_BOLD : FW_NORMAL;
+    lf.lfQuality = ANTIALIASED_QUALITY; wcscpy(lf.lfFaceName, L"Tahoma");
+    if (g_nfuentes == 24) { DeleteObject(g_fuentes[0].f); memmove(g_fuentes, g_fuentes + 1, sizeof(g_fuentes[0]) * 23); g_nfuentes--; }
+    g_fuentes[g_nfuentes].alto = alto; g_fuentes[g_nfuentes].negrita = negrita;
+    g_fuentes[g_nfuentes].f = CreateFontIndirectW(&lf);
+    return g_fuentes[g_nfuentes++].f;
+}
+static int d_medirN(const char *s, int n, int alto, int negrita)
+{
+    WCHAR w[512]; SIZE sz; HGDIOBJ of; int k = u8a16(s, n, w, 512);
+    of = SelectObject(g_dc, fuente(alto, negrita));
+    sz.cx = 0;
+    GetTextExtentPoint32W(g_dc, w, k, &sz);
+    SelectObject(g_dc, of);
+    return sz.cx;
+}
+static void d_text1(int x, int y, int w, int h, const char *s, int alto, int negrita, COLORREF c, int al)
+{
+    WCHAR t[512]; RECT r; HGDIOBJ of = SelectObject(g_dc, fuente(alto, negrita));
+    u8a16(s, (int)strlen(s), t, 512);
+    r.left = x; r.top = y; r.right = x + w; r.bottom = y + h;
+    SetTextColor(g_dc, c); SetBkMode(g_dc, TRANSPARENT);
+    DrawTextW(g_dc, t, -1, &r, (al == 0 ? DT_LEFT : al == 1 ? DT_CENTER : DT_RIGHT) |
+              DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+    SelectObject(g_dc, of);
+}
+#endif
+
+static int d_medir(const char *s, int alto, int negrita) { return d_medirN(s, (int)strlen(s), alto, negrita); }
+
+/* texto en una línea; si no cabe se recorta con "..."  (al: 0 izq, 1 centro, 2 dcha) */
+static void d_text(int x, int y, int w, int h, const char *s, int alto, int negrita, COLORREF c, int al)
+{
+    char t[400];
+    int n = (int)strlen(s), lo, hi;
+    if (w <= 0 || !*s) return;
+    if (n > 390) n = 390;
+    if (d_medirN(s, n, alto, negrita) <= w) { memcpy(t, s, n); t[n] = 0; d_text1(x, y, w, h, t, alto, negrita, c, al); return; }
+    lo = 0; hi = n;
+    while (lo < hi) {
+        int m = (lo + hi + 1) / 2;
+        while (m > 0 && (s[m] & 0xC0) == 0x80) m--;
+        memcpy(t, s, m); t[m] = 0; strcat(t, "...");
+        if (m > lo && d_medir(t, alto, negrita) <= w) lo = m; else hi = m - 1;
+    }
+    while (lo > 0 && (s[lo] & 0xC0) == 0x80) lo--;
+    while (lo > 0 && s[lo - 1] == ' ') lo--;
+    if (lo == 0) return;
+    memcpy(t, s, lo); t[lo] = 0; strcat(t, "...");
+    d_text1(x, y, w, h, t, alto, negrita, c, al);
+}
+
+/* párrafo: parte en líneas por palabras. Devuelve las líneas que ocupa (pinta si pintar). */
+static int d_parrafo(int x, int y, int w, int alto_linea, const char *s, int alto, int negrita, COLORREF c,
+                     int al, int maxl, int pintar)
+{
+    int nl = 0;
+    char t[400];
+    while (*s && nl < maxl) {
+        int fin = 0, ultimo = 0, n;
+        while (*s == ' ') s++;
+        if (!*s) break;
+        n = (int)strlen(s);
+        /* avanza palabra a palabra mientras quepa */
+        while (fin < n) {
+            int sig = fin;
+            while (sig < n && s[sig] == ' ') sig++;
+            while (sig < n && s[sig] != ' ') sig++;
+            if (d_medirN(s, sig, alto, negrita) > w && ultimo > 0) break;
+            ultimo = sig; fin = sig;
+            if (d_medirN(s, sig, alto, negrita) > w) break;
+        }
+        if (ultimo == 0) ultimo = n;
+        if (nl == maxl - 1 && ultimo < n) {          /* última línea: lo que quede, con "..." */
+            if (pintar) d_text(x, y + nl * alto_linea, w, alto_linea, s, alto, negrita, c, al);
+            return nl + 1;
+        }
+        if (pintar) {
+            int k = ultimo > 390 ? 390 : ultimo;
+            memcpy(t, s, k); t[k] = 0;
+            d_text1(x, y + nl * alto_linea, w, alto_linea, t, alto, negrita, c, al);
+        }
+        nl++;
+        s += ultimo;
+    }
+    return nl;
+}
+
+static COLORREF mezcla(COLORREF a, COLORREF b, int t /*0..255*/)
+{
+    return RGB(GetRValue(a) + (GetRValue(b) - GetRValue(a)) * t / 255,
+               GetGValue(a) + (GetGValue(b) - GetGValue(a)) * t / 255,
+               GetBValue(a) + (GetBValue(b) - GetBValue(a)) * t / 255);
+}
+
+/* arco con segmentos (Windows CE no tiene Arc) */
+static void d_arco(int cx, int cy, int rx, int ry, double a0, double a1, int t, COLORREF c)
+{
+    int i, n = 10, x0 = cx + (int)(cos(a0) * rx), y0 = cy + (int)(sin(a0) * ry);
+    for (i = 1; i <= n; i++) {
+        double a = a0 + (a1 - a0) * i / n;
+        int x1 = cx + (int)(cos(a) * rx), y1 = cy + (int)(sin(a) * ry);
+        d_line(x0, y0, x1, y1, t, c);
+        x0 = x1; y0 = y1;
+    }
+}
+static void d_marco(int x, int y, int w, int h, int r, int t, COLORREF borde, COLORREF dentro)
+{
+    d_rrect(x, y, w, h, r, borde);
+    d_rrect(x + t, y + t, w - 2 * t, h - 2 * t, r > t ? r - t : 0, dentro);
+}
+
+/* ======================= imágenes (RGB565, 0xF81F transparente) ======================= */
+
+typedef struct { int w, h; unsigned short *p; } IMG;
+#define IMG_DORSO 40
+#define IMG_RETRATO 41
+#define NIMG 44
+static IMG g_orig[NIMG];      /* tal como vienen en graficos.bin (para 800x480) */
+static IMG g_img[NIMG];       /* a la escala de la pantalla */
+static IMG g_dorsoPeq, g_dorsoMazo, g_retratoPeq[NRIVALES];
+static int g_imgEsc = 0;
+
+/* reescalado bilineal (sin mezclar con lo transparente) */
+static void img_escala(const IMG *o, IMG *d, int w, int h)
+{
+    int x, y;
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    d->w = w; d->h = h;
+    d->p = (unsigned short *)malloc(sizeof(unsigned short) * w * h);
+    if (!d->p) { d->w = d->h = 0; return; }
+    for (y = 0; y < h; y++) {
+        int fy = (int)(((long)y * 2 + 1) * o->h * 128 / h) - 128, y0, y1, ty;
+        if (fy < 0) fy = 0;
+        y0 = fy >> 8; ty = fy & 255; y1 = y0 + 1 < o->h ? y0 + 1 : y0;
+        if (o->h > h * 2) { y0 = y * o->h / h; ty = 0; y1 = y0; }
+        for (x = 0; x < w; x++) {
+            int fx = (int)(((long)x * 2 + 1) * o->w * 128 / w) - 128, x0, x1, tx, k;
+            unsigned short q[4]; int pr = 0, pg = 0, pb = 0, peso = 0, pw[4];
+            if (fx < 0) fx = 0;
+            x0 = fx >> 8; tx = fx & 255; x1 = x0 + 1 < o->w ? x0 + 1 : x0;
+            if (x0 >= o->w) x0 = x1 = o->w - 1;
+            if (y0 >= o->h) y0 = y1 = o->h - 1;
+            q[0] = o->p[y0 * o->w + x0]; q[1] = o->p[y0 * o->w + x1];
+            q[2] = o->p[y1 * o->w + x0]; q[3] = o->p[y1 * o->w + x1];
+            pw[0] = (256 - tx) * (256 - ty); pw[1] = tx * (256 - ty); pw[2] = (256 - tx) * ty; pw[3] = tx * ty;
+            for (k = 0; k < 4; k++) {
+                if (q[k] == CLAVE) continue;
+                pr += (q[k] >> 11) * pw[k]; pg += ((q[k] >> 5) & 63) * pw[k]; pb += (q[k] & 31) * pw[k];
+                peso += pw[k];
+            }
+            if (peso * 2 < 65536) d->p[y * w + x] = CLAVE;
+            else {
+                unsigned short v = (unsigned short)(((pr / peso) << 11) | ((pg / peso) << 5) | (pb / peso));
+                d->p[y * w + x] = v == CLAVE ? 0xF81E : v;
+            }
+        }
+    }
+}
+
+static int img_carga(const unsigned char *b, int n)
+{
+    int k, num, pos = 6;
+    if (n < 6 || memcmp(b, "GUI1", 4)) return 0;
+    num = b[4] | (b[5] << 8);
+    for (k = 0; k < num && pos + 5 <= n; k++) {
+        int id = b[pos], w = b[pos + 1] | (b[pos + 2] << 8), h = b[pos + 3] | (b[pos + 4] << 8), i;
+        pos += 5;
+        if (pos + w * h * 2 > n) return 0;
+        if (id < NIMG) {
+            g_orig[id].w = w; g_orig[id].h = h;
+            g_orig[id].p = (unsigned short *)malloc(sizeof(unsigned short) * w * h);
+            if (!g_orig[id].p) return 0;
+            for (i = 0; i < w * h; i++) g_orig[id].p[i] = (unsigned short)(b[pos + 2 * i] | (b[pos + 2 * i + 1] << 8));
+        }
+        pos += w * h * 2;
+    }
+    return 1;
+}
+
+/* prepara las imágenes a la escala actual */
+static void img_prepara(void)
+{
+    int i;
+    if (g_imgEsc == g_esc) return;
+    for (i = 0; i < NIMG; i++) {
+        if (g_img[i].p && g_img[i].p != g_orig[i].p) free(g_img[i].p);
+        g_img[i].p = NULL;
+        if (!g_orig[i].p) continue;
+        if (g_esc == 100) g_img[i] = g_orig[i];
+        else img_escala(&g_orig[i], &g_img[i], S(g_orig[i].w), S(g_orig[i].h));
+    }
+    if (g_dorsoPeq.p) free(g_dorsoPeq.p);
+    if (g_dorsoMazo.p) free(g_dorsoMazo.p);
+    g_dorsoPeq.p = g_dorsoMazo.p = NULL;
+    if (g_orig[IMG_DORSO].p) {
+        img_escala(&g_orig[IMG_DORSO], &g_dorsoPeq, S(36), S(55));
+        img_escala(&g_orig[IMG_DORSO], &g_dorsoMazo, S(60), S(92));
+    }
+    for (i = 0; i < NRIVALES; i++) {
+        if (g_retratoPeq[i].p) free(g_retratoPeq[i].p);
+        g_retratoPeq[i].p = NULL;
+        if (g_orig[IMG_RETRATO + i].p) img_escala(&g_orig[IMG_RETRATO + i], &g_retratoPeq[i], S(34), S(34));
+    }
+    g_imgEsc = g_esc;
+}
+
+static unsigned short osc565(unsigned short v, int t /* 0..256: cuánto queda */)
+{
+    int r = (v >> 11) * t >> 8, g = ((v >> 5) & 63) * t >> 8, b = (v & 31) * t >> 8;
+    return (unsigned short)((r << 11) | (g << 5) | b);
+}
+
+/* pinta una imagen; oscuro: 256 = normal, menos = más oscura */
+static void d_img(const IMG *m, int x, int y, int oscuro)
+{
+    int i, j, x0 = 0, y0 = 0, x1 = m->w, y1 = m->h;
+    if (!m->p || !g_px) return;
+    if (x < 0) x0 = -x;
+    if (y < 0) y0 = -y;
+    if (x + x1 > g_W) x1 = g_W - x;
+    if (y + y1 > g_H) y1 = g_H - y;
+    if (x0 >= x1 || y0 >= y1) return;
+    pix_ini();
+    for (j = y0; j < y1; j++) {
+        const unsigned short *o = m->p + j * m->w;
+        unsigned short *d = g_px + (y + j) * g_paso + x;
+        if (oscuro >= 256) { for (i = x0; i < x1; i++) if (o[i] != CLAVE) d[i] = o[i]; }
+        else { for (i = x0; i < x1; i++) if (o[i] != CLAVE) d[i] = osc565(o[i], oscuro); }
+    }
+    pix_fin();
+}
+
+/* veladura: mezcla un rectángulo con un color (a: 0..256) */
+static void d_velo(int x, int y, int w, int h, COLORREF c, int a)
+{
+    int i, j, cr_ = GetRValue(c) >> 3, cg = GetGValue(c) >> 2, cb = GetBValue(c) >> 3;
+    if (!g_px) return;
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > g_W) w = g_W - x;
+    if (y + h > g_H) h = g_H - y;
+    if (w <= 0 || h <= 0) return;
+    pix_ini();
+    for (j = 0; j < h; j++) {
+        unsigned short *d = g_px + (y + j) * g_paso + x;
+        for (i = 0; i < w; i++) {
+            unsigned v = d[i];
+            int r = v >> 11, g = (v >> 5) & 63, b = v & 31;
+            r += (cr_ - r) * a >> 8; g += (cg - g) * a >> 8; b += (cb - b) * a >> 8;
+            d[i] = (unsigned short)((r << 11) | (g << 5) | b);
+        }
+    }
+    pix_fin();
+}
+
+/* ======================= tiempo, azar y tareas ======================= */
+
+#ifdef PREVIEW
+static DWORD g_reloj = 100000;            /* reloj simulado */
+static DWORD ahora(void) { return g_reloj; }
+#else
+static DWORD ahora(void) { return GetTickCount(); }
+#endif
+
+static unsigned long g_semilla = 12345;
+static int azar(int n)          /* 0..n-1 */
+{
+    g_semilla = g_semilla * 1103515245UL + 12345UL;
+    return (int)(((g_semilla >> 8) & 0xFFFFFF) % (unsigned long)n);
+}
+static double azar01(void) { return azar(1000000) / 1000000.0; }
+static void baraja(int *a, int n)
+{
+    int i;
+    for (i = n - 1; i > 0; i--) { int j = azar(i + 1), t = a[i]; a[i] = a[j]; a[j] = t; }
+}
+
+/* "later" del juego web: funciones que se ejecutan pasado un rato */
+typedef void (*TAREAFN)(int);
+typedef struct { DWORD t; TAREAFN f; int a; } TAREA;
+static TAREA g_tareas[24];
+static int g_ntareas = 0;
+static void later(TAREAFN f, int a, int ms)
+{
+    if (g_ntareas < 24) { g_tareas[g_ntareas].t = ahora() + ms; g_tareas[g_ntareas].f = f; g_tareas[g_ntareas].a = a; g_ntareas++; }
+}
+static void resetTimers(void) { g_ntareas = 0; }
+static int ejecutaTareas(void)
+{
+    int hecho = 0;
+    for (;;) {
+        int i, mejor = -1;
+        DWORD t = ahora();
+        TAREA k;
+        for (i = 0; i < g_ntareas; i++)
+            if ((long)(t - g_tareas[i].t) >= 0 && (mejor < 0 || (long)(g_tareas[i].t - g_tareas[mejor].t) < 0)) mejor = i;
+        if (mejor < 0) return hecho;
+        k = g_tareas[mejor];
+        memmove(g_tareas + mejor, g_tareas + mejor + 1, sizeof(TAREA) * (g_ntareas - mejor - 1));
+        g_ntareas--;
+        k.f(k.a);
+        hecho = 1;
+    }
+}
+
+/* ======================= audio (declaraciones; ver más abajo) ======================= */
+
+enum { EF_CARD, EF_DRAW, EF_WIN, EF_COINS, EF_CUT, EF_SAD, EF_ZERO, EF_SWAP, EF_TWENTY, EF_FORTY,
+       EF_ARRASTRE, EF_VUELTAS, EF_FANFARE, NEFECTOS };
+static void efecto(int ef, double retraso);
+static void voz(int rival, int ev, int idx, int importancia);
+static void paraVoz(void);
+static int g_mudo = 0, g_sinVoces = 0;
+
+/* ======================= estado del juego ======================= */
+
+enum { YO = 0, EL = 1 };
+#define OTRO(w) (1 - (w))
+#define PALO(c) ((c) / 10)
+#define IDX(c) ((c) % 10)
+static const int PUNTOS[10] = { 11, 0, 10, 0, 0, 0, 0, 3, 2, 4 };
+static const int PODER[10]  = { 10, 1, 9, 2, 3, 4, 5, 7, 6, 8 };
+#define I_SIETE 6
+#define I_SOTA 7
+#define I_REY 9
+#define P(c) PUNTOS[IDX(c)]
+#define POW(c) PODER[IDX(c)]
+#define META 101
+#define BUENAS 51
+#define HURRY_AFTER 17000
+
+typedef struct {
+    int rival;
+    int bolsa[NEVENTOS][MAXFRASES], nbolsa[NEVENTOS], ultimaFrase[NEVENTOS];
+    int lastSpoke, buenasSaid[2];
+    int scores[2], hand, vueltas, leader, matchOver;
+    int mano[2][8], n[2];
+    int mazo[40], nmazo;
+    int triunfo, paloTriunfo;           /* triunfo: la muestra (-1 si ya se robó) */
+    int mesa[2], mesaQuien[2], nmesa;
+    unsigned char visto[40];
+    int vistos[40], nvistos;
+    int turno, lastTrickWinner, lastTrickPoints, canteRight;
+    int tricksWon[2], handScores[2], cantados[2];
+    int pendingCante, pendingWinner, pendingSwap, pendingPossible[4], npending;
+    int trick, busy, ended, betweenHands, arrastreAnnounced;
+    int pairNotified, cpuLostRun, crossedBuenas, hurried;
+    DWORD turnSince;
+    int frase, evento;                  /* lo último que ha dicho el rival */
+} ESTADO;
+static ESTADO E;
+static int g_hayPartida = 0;
+
+static int nfrases(int rival, int ev) { int n = 0; while (n < MAXFRASES && FRASES[rival][ev][n]) n++; return n; }
+static const char *lineaRival(void) { return FRASES[E.rival][E.evento][E.frase]; }
+
+/* ======================= estado de la pantalla ======================= */
+
+enum { OV_NADA, OV_RESULTADO, OV_REGLAS, OV_RANKING, OV_ABANDONAR, OV_BORRAR };
+enum { IC_TROFEO, IC_PLUMA, IC_VUELTAS };
+static int g_sucio = 1;
+static char g_msg1[160], g_msg2[200];
+static int g_msgCante = 0;
+static char g_toast[300];
+static DWORD g_toastT = 0, g_toastDur = 0;
+static int g_ov = OV_NADA;
+static int g_resIcono, g_resFinal[2];
+static char g_resTitulo[100], g_resTexto[700], g_resRecord[200], g_resBoton[40];
+static int g_fx = 0;                    /* 1 lluvia de oros, 2 chaparrón */
+static DWORD g_fxT = 0;
+static int g_gesto = 0, g_gestoGrande = 0;
+static DWORD g_gestoT = 0, g_emoteT = 0, g_lineaT = 0;
+static DWORD g_hablaHasta = 0;          /* el retrato "habla" hasta entonces (sin voz) */
+static int g_hablaVoz = 0;              /* habla mientras suena la voz */
+typedef struct { int who, pts; DWORD t; } CHIP;
+static CHIP g_chips[6];
+typedef struct { int carta, x0, y0, x1, y1, dur, activo, recoger; DWORD t0; } VUELO;
+static VUELO g_vuelo[4];
+
+/* ======================= posiciones (base 800x480) ======================= */
+
+#define CX 514
+#define CW S(88)
+#define CH S(135)
+#define Y_MANO 326
+#define Y_MESA 120
+static void posManoYo(int i, int n, int *x, int *y)
+{
+    int total = n * 88 + (n - 1) * 5;
+    *x = S(CX - total / 2 + i * 93); *y = S(Y_MANO);
+}
+static void posManoEl(int i, int n, int *x, int *y)
+{
+    int total = 36 + (n - 1) * 22;
+    *x = S(CX - total / 2 + i * 22); *y = S(54);
+}
+static void posHueco(int who, int *x, int *y) { *x = S(who == YO ? CX + 108 : CX - 196); *y = S(Y_MESA); }
+
+/* ======================= reglas ======================= */
+
+static int beats(int a, int b, int lead)
+{
+    if (PALO(a) == PALO(b)) return POW(a) > POW(b);
+    if (PALO(a) == E.paloTriunfo && PALO(b) != E.paloTriunfo) return 1;
+    if (PALO(b) == E.paloTriunfo) return 0;
+    return PALO(a) == lead;
+}
+static int winnerOfTrick(void) { return beats(E.mesa[1], E.mesa[0], PALO(E.mesa[0])) ? E.mesaQuien[1] : E.mesaQuien[0]; }
+static int cantePoints(int palo) { return palo == E.paloTriunfo ? 40 : 20; }
+static int tiene(const int *m, int n, int c) { int i; for (i = 0; i < n; i++) if (m[i] == c) return 1; return 0; }
+/* palos (máscara) con Rey y Sota */
+static int canteSuits(const int *m, int n)
+{
+    int s, r = 0;
+    for (s = 0; s < 4; s++) if (tiene(m, n, s * 10 + I_REY) && tiene(m, n, s * 10 + I_SOTA)) r |= 1 << s;
+    return r;
+}
+static int legalDragHand(const int *m, int n, int lead, int *out)
+{
+    int i, k = 0, h = 0, t = 0;
+    for (i = 0; i < n; i++) if (PALO(m[i]) == PALO(lead) && POW(m[i]) > POW(lead)) h++;
+    for (i = 0; i < n; i++) if (PALO(m[i]) == E.paloTriunfo) t++;
+    /* asistir y montar; si no, asistir; si no, fallar; si no, cualquiera (como en el juego web) */
+    if (h) { for (i = 0; i < n; i++) if (PALO(m[i]) == PALO(lead) && POW(m[i]) > POW(lead)) out[k++] = m[i]; return k; }
+    for (i = 0; i < n; i++) if (PALO(m[i]) == PALO(lead)) out[k++] = m[i];
+    if (k) return k;
+    if (t) { for (i = 0; i < n; i++) if (PALO(m[i]) == E.paloTriunfo) out[k++] = m[i]; return k; }
+    for (i = 0; i < n; i++) out[k++] = m[i];
+    return k;
+}
+static int legalCards(int who, int *out)
+{
+    int i;
+    if (E.nmesa && !E.nmazo && E.triunfo < 0) return legalDragHand(E.mano[who], E.n[who], E.mesa[0], out);
+    for (i = 0; i < E.n[who]; i++) out[i] = E.mano[who][i];
+    return E.n[who];
+}
+static int eligibleCantes(int who)       /* máscara de palos que puede cantar */
+{
+    return canteSuits(E.mano[who], E.n[who]) & ~E.cantados[who];
+}
+/* lista ordenada: primero las 40 */
+static int listaCantes(int mask, int *out)
+{
+    int s, k = 0;
+    if (mask & (1 << E.paloTriunfo)) out[k++] = E.paloTriunfo;
+    for (s = 0; s < 4; s++) if ((mask & (1 << s)) && s != E.paloTriunfo) out[k++] = s;
+    return k;
+}
+static int hasCanteRight(int who)
+{
+    return E.tricksWon[who] > 0 && E.lastTrickWinner == who && E.canteRight == who && E.nmesa == 0;
+}
+static int holdsTrumpSeven(int who) { return tiene(E.mano[who], E.n[who], E.paloTriunfo * 10 + I_SIETE); }
+static int canSwapAfterTrick(int who)
+{
+    return E.triunfo >= 0 && E.nmazo > 0 && POW(E.triunfo) > PODER[I_SIETE] && holdsTrumpSeven(who);
+}
+static int canSwapSeven(int who) { return hasCanteRight(who) && canSwapAfterTrick(who); }
+static void quitaDeMano(int who, int c)
+{
+    int i;
+    for (i = 0; i < E.n[who]; i++) if (E.mano[who][i] == c) {
+        memmove(E.mano[who] + i, E.mano[who] + i + 1, sizeof(int) * (E.n[who] - i - 1));
+        E.n[who]--;
+        return;
+    }
+}
+static void marcaVista(int c) { if (!E.visto[c]) { E.visto[c] = 1; E.vistos[E.nvistos++] = c; } }
+
+/* orden de la mano del jugador: triunfo primero, luego oros, copas, espadas, bastos; de más a menos */
+static int compareCards(int a, int b)
+{
+    int ga = PALO(a) == E.paloTriunfo ? -1 : PALO(a), gb = PALO(b) == E.paloTriunfo ? -1 : PALO(b);
+    if (ga != gb) return ga - gb;
+    if (P(b) != P(a)) return P(b) - P(a);
+    return POW(b) - POW(a);
+}
+static int manoOrdenada(int *out)
+{
+    int i, j, n = E.n[YO];
+    for (i = 0; i < n; i++) out[i] = E.mano[YO][i];
+    for (i = 1; i < n; i++) for (j = i; j > 0 && compareCards(out[j - 1], out[j]) > 0; j--) { int t = out[j]; out[j] = out[j - 1]; out[j - 1] = t; }
+    return n;
+}
+
+/* ======================= inteligencia del rival (la del juego web) ======================= */
+
+/* Probabilidad de que el contrario tenga alguna carta que gane a esta si la sacamos */
+static double beatChance(int card, const int *unseen, int nun, int handSize)
+{
+    int i, beaters = 0;
+    double none = 1;
+    for (i = 0; i < nun; i++) if (beats(unseen[i], card, PALO(card))) beaters++;
+    for (i = 0; i < handSize; i++) {
+        double a = nun - beaters - i;
+        if (a < 0) a = 0;
+        none *= a / (nun - i);
+    }
+    return 1 - none;
+}
+
+static int chooseStockCard(const int *cards, int nc, int lead /* -1 si sale */)
+{
+    int cantes = canteSuits(cards, nc) & ~E.cantados[EL];
+    int late = E.nmazo <= 8, unseen[40], nun = 0, c, i, mejor = 0;
+    int race = E.vueltas, need = META - E.scores[EL], threat = META - E.scores[YO], opponentCards = E.n[YO];
+    double best = 0;
+    for (c = 0; c < 40; c++)
+        if (!E.visto[c] && !tiene(cards, nc, c) && c != lead && c != E.triunfo) unseen[nun++] = c;
+    for (i = 0; i < nc; i++) {
+        int card = cards[i], trump = PALO(card) == E.paloTriunfo, points = P(card), s, keptCante = 0;
+        int breaksCante = (cantes & (1 << PALO(card))) && (IDX(card) == I_REY || IDX(card) == I_SOTA);
+        double canteCost = breaksCante ? (trump ? 26 : 15) : 0;
+        double trumpCost = (trump ? (late ? 4 : 7) + POW(card) * 0.65 : 0) * (race ? 0.5 : 1);
+        double strengthCost = POW(card) * 0.32, v;
+        for (s = 0; s < 4; s++)
+            if ((cantes & (1 << s)) && (s != PALO(card) || !breaksCante) && cantePoints(s) > keptCante) keptCante = cantePoints(s);
+        if (lead >= 0) {
+            int given = P(lead) + points;
+            if (!beats(card, lead, PALO(lead))) {
+                if (race && given >= threat) v = -1000 - points;
+                else v = -points * (race ? 1.5 : 1) - trumpCost - canteCost - strengthCost;
+            } else {
+                int capture = P(lead);
+                if (race && given + keptCante >= need) v = 1000 - strengthCost - trumpCost;
+                else {
+                    double raceBonus = race ? 0.8 * given + (threat <= 30 ? 6 : 0) : 0;
+                    v = capture + (keptCante ? 12 : 1.6) + raceBonus - trumpCost - canteCost - strengthCost;
+                }
+            }
+        } else if (race) {
+            double safe = 1 - beatChance(card, unseen, nun, opponentCards);
+            double bank = points + 1.5 + keptCante;
+            if (safe > 0.97 && bank >= need) v = 1000 - strengthCost;
+            else {
+                double risk = (points + 4) * (threat <= 25 ? 2 : 1);
+                v = safe * bank * 1.2 - (1 - safe) * risk - trumpCost - canteCost - strengthCost * 0.5
+                    + (keptCante && safe > 0.6 ? 6 : 0);
+            }
+        } else {
+            int higherUnseen = 0, holdsHigher = 0, controlsSuit, shortSuit, k, mismos = 0;
+            for (k = 0; k < nun; k++) if (PALO(unseen[k]) == PALO(card) && POW(unseen[k]) > POW(card)) higherUnseen = 1;
+            for (k = 0; k < nc; k++) {
+                if (PALO(cards[k]) == PALO(card) && POW(cards[k]) > POW(card)) holdsHigher = 1;
+                if (PALO(cards[k]) == PALO(card)) mismos++;
+            }
+            controlsSuit = !higherUnseen && !holdsHigher;
+            shortSuit = !trump && mismos == 1;
+            v = (controlsSuit ? (trump ? 2 : 5) : 0) + (shortSuit ? 1.2 : 0)
+                - points * (controlsSuit ? 0.4 : 1.2) - trumpCost - canteCost - strengthCost;
+        }
+        if (i == 0 || v > best) { best = v; mejor = i; }
+    }
+    return cards[mejor];
+}
+
+/* Arrastre: con el mazo agotado se conocen todas las cartas; minimax completo con memoria. */
+typedef unsigned long long U64;
+#define BIT(c) (((U64)1) << (c))
+#define MASCARA_PALO(s) (((U64)1023) << ((s) * 10))
+#define INF 1000000000
+typedef struct { U64 a, b; int v, gen; } MEMO;
+#define NMEMO (1 << 16)
+static MEMO *g_memo = NULL;
+static int g_memoGen = 0, g_race = 0;
+
+static int popc(U64 m) { int n = 0; while (m) { m &= m - 1; n++; } return n; }
+static U64 legalDragMask(U64 hand, int lead)
+{
+    U64 same = hand & MASCARA_PALO(PALO(lead)), higher = 0, tr;
+    int c;
+    if (same) {
+        for (c = 0; c < 40; c++) if ((same & BIT(c)) && POW(c) > POW(lead)) higher |= BIT(c);
+        return higher ? higher : same;
+    }
+    tr = hand & MASCARA_PALO(E.paloTriunfo);
+    return tr ? tr : hand;
+}
+static int canteSuitsMask(U64 h)
+{
+    int s, r = 0;
+    for (s = 0; s < 4; s++) if ((h & BIT(s * 10 + I_REY)) && (h & BIT(s * 10 + I_SOTA))) r |= 1 << s;
+    return r;
+}
+static int solve(const U64 *pos, int leader, const int *cantes, const int *scores);
+static int outcome(int who, const U64 *rest) { return (who == EL ? 1 : -1) * (1000 + popc(rest[EL]) * 10); }
+
+static int trickValue(const U64 *rest, int leader, int first, int second, const int *cantes, const int *scores)
+{
+    int winner = beats(second, first, PALO(first)) ? OTRO(leader) : leader;
+    int sign = winner == EL ? 1 : -1, points = P(first) + P(second), options, s;
+    options = canteSuitsMask(rest[winner]) & ~cantes[winner];
+    if (g_race) {
+        int after[2], value = winner == EL ? -INF : INF, k;
+        after[0] = scores[0]; after[1] = scores[1];
+        after[winner] += points + (rest[EL] ? 0 : 10);
+        if (after[winner] >= META) return outcome(winner, rest);
+        if (!rest[EL]) {
+            int best = after[EL] == after[YO] ? winner : after[EL] > after[YO] ? EL : YO;
+            return outcome(best, rest);
+        }
+        for (k = -1; k < 4; k++) {
+            int sung[2], total[2], next;
+            if (k >= 0 && !(options & (1 << k))) continue;
+            sung[0] = cantes[0]; sung[1] = cantes[1]; total[0] = after[0]; total[1] = after[1];
+            if (k >= 0) { sung[winner] |= 1 << k; total[winner] += cantePoints(k); }
+            next = total[winner] >= META ? outcome(winner, rest) : solve(rest, winner, sung, total);
+            if (winner == EL ? next > value : next < value) value = next;
+        }
+        return value;
+    }
+    if (!rest[EL]) return sign * (points + 10);
+    if (!options) return sign * points + solve(rest, winner, cantes, scores);
+    if (winner == EL) {
+        int pref = (options & (1 << E.paloTriunfo)) ? E.paloTriunfo : -1, sung[2];
+        if (pref < 0) for (s = 0; s < 4; s++) if (options & (1 << s)) { pref = s; break; }
+        sung[0] = cantes[0]; sung[1] = cantes[1] | (1 << pref);
+        return points + cantePoints(pref) + solve(rest, winner, sung, scores);
+    } else {
+        int reply = solve(rest, winner, cantes, scores);
+        for (s = 0; s < 4; s++) if (options & (1 << s)) {
+            int sung[2], v;
+            sung[0] = cantes[0] | (1 << s); sung[1] = cantes[1];
+            v = solve(rest, winner, sung, scores) - cantePoints(s);
+            if (v < reply) reply = v;
+        }
+        return reply - points;
+    }
+}
+static int leadValue(const U64 *pos, int leader, int first, const int *cantes, const int *scores)
+{
+    int follower = OTRO(leader), c, best = follower == EL ? -INF : INF;
+    U64 rest[2], opts = legalDragMask(pos[follower], first);
+    for (c = 0; c < 40; c++) if (opts & BIT(c)) {
+        int v;
+        rest[leader] = pos[leader] & ~BIT(first);
+        rest[follower] = pos[follower] & ~BIT(c);
+        v = trickValue(rest, leader, first, c, cantes, scores);
+        if (follower == EL ? v > best : v < best) best = v;
+    }
+    return best;
+}
+static int solve(const U64 *pos, int leader, const int *cantes, const int *scores)
+{
+    U64 a = pos[YO] | ((U64)leader << 40) | ((U64)cantes[0] << 41) | ((U64)cantes[1] << 45);
+    U64 b = pos[EL] | (g_race ? ((U64)(scores[0] & 1023) << 40) | ((U64)(scores[1] & 1023) << 50) : 0);
+    unsigned h = (unsigned)((a * 0x9E3779B97F4A7C15ULL) ^ (b * 0xC2B2AE3D27D4EB4FULL) ^ ((a ^ b) >> 29)) & (NMEMO - 1);
+    int k, c, best = leader == EL ? -INF : INF, libre = -1;
+    if (g_memo) for (k = 0; k < 24; k++) {
+        MEMO *m = &g_memo[(h + k) & (NMEMO - 1)];
+        if (m->gen != g_memoGen) { libre = (int)((h + k) & (NMEMO - 1)); break; }
+        if (m->a == a && m->b == b) return m->v;
+    }
+    for (c = 0; c < 40; c++) if (pos[leader] & BIT(c)) {
+        int v = leadValue(pos, leader, c, cantes, scores);
+        if (leader == EL ? v > best : v < best) best = v;
+    }
+    if (libre >= 0) { g_memo[libre].a = a; g_memo[libre].b = b; g_memo[libre].v = best; g_memo[libre].gen = g_memoGen; }
+    return best;
+}
+static int chooseDragCard(const int *cards, int nc, int lead)
+{
+    U64 hands[2] = { 0, 0 }, known = 0;
+    int c, i, sung[2], choice = cards[0], best = -INF - 1;
+    for (i = 0; i < E.nvistos; i++) known |= BIT(E.vistos[i]);
+    for (i = 0; i < E.n[EL]; i++) { known |= BIT(E.mano[EL][i]); hands[EL] |= BIT(E.mano[EL][i]); }
+    if (lead >= 0) known |= BIT(lead);
+    for (c = 0; c < 40; c++) if (!(known & BIT(c))) hands[YO] |= BIT(c);
+    sung[0] = E.cantados[0]; sung[1] = E.cantados[1];
+    g_race = E.vueltas;
+    if (!g_memo) g_memo = (MEMO *)calloc(NMEMO, sizeof(MEMO));
+    g_memoGen++;
+    for (i = 0; i < nc; i++) {
+        int card = cards[i], v;
+        if (lead >= 0) {
+            U64 rest[2];
+            rest[YO] = hands[YO]; rest[EL] = hands[EL] & ~BIT(card);
+            v = trickValue(rest, YO, lead, card, sung, E.scores);
+        } else v = leadValue(hands, EL, card, sung, E.scores);
+        if (v > best || (v == best && POW(card) < POW(choice))) { choice = card; best = v; }
+    }
+    return choice;
+}
+
+/* ======================= ranking y guardado ======================= */
+
+typedef struct { int fecha, rival, win, you, them, abandoned; } PARTIDA;
+typedef struct { int wins, losses, streak, best, w[NRIVALES], l[NRIVALES], nhist; PARTIDA hist[15]; } RANKING;
+static RANKING g_rank;
+static void guarda(void);
+static int fechaHoy(void);
+
+static void rankRecord(int win, int you, int them, int abandoned)
+{
+    RANKING *d = &g_rank;
+    if (win) { d->wins++; d->w[E.rival]++; d->streak = (d->streak > 0 ? d->streak : 0) + 1; }
+    else { d->losses++; d->l[E.rival]++; d->streak = (d->streak < 0 ? d->streak : 0) - 1; }
+    if (d->streak > d->best) d->best = d->streak;
+    memmove(d->hist + 1, d->hist, sizeof(PARTIDA) * 14);
+    d->hist[0].fecha = fechaHoy(); d->hist[0].rival = E.rival; d->hist[0].win = win;
+    d->hist[0].you = you; d->hist[0].them = them; d->hist[0].abandoned = abandoned;
+    if (d->nhist < 15) d->nhist++;
+}
+static void rankSummary(char *t)
+{
+    strcpy(t, "Tu ranking: "); catInt(t, g_rank.wins); cat(t, g_rank.wins == 1 ? " ganada · " : " ganadas · ");
+    catInt(t, g_rank.losses); cat(t, g_rank.losses == 1 ? " perdida" : " perdidas");
+    if (g_rank.streak > 1) { cat(t, " · racha de "); catInt(t, g_rank.streak); cat(t, " victorias"); }
+    else if (g_rank.streak < -1) { cat(t, " · "); catInt(t, -g_rank.streak); cat(t, " derrotas seguidas"); }
+}
+
+/* ======================= reacciones del rival ======================= */
+
+enum { G_NADA, G_HELLO, G_THINK, G_WIN, G_CHEER, G_CUT, G_CHAMP, G_SLY, G_TWENTY, G_FORTY, G_OUCH,
+       G_ANGRY, G_LOSE, G_MEH, G_SKEPTIC, G_HURRY, G_COOL };
+static const int GESTO_EV[NEVENTOS] = {
+    G_HELLO, G_THINK, G_WIN, G_CHEER, G_CUT, G_LOSE, G_OUCH, G_ANGRY, G_MEH, G_TWENTY,
+    G_FORTY, G_SKEPTIC, G_SLY, G_THINK, G_CHEER, G_LOSE, G_CHEER, G_CHAMP, G_LOSE,
+    G_HURRY, G_COOL, G_SKEPTIC, G_OUCH };
+
+static void refresca(void);
+static void toast(const char *t);
+
+/* Saca las frases como de un saco: no repite ninguna hasta haber dicho todas las de esa situación. */
+static int pickLine(int ev)
+{
+    int count = nfrases(E.rival, ev), i, idx;
+    if (!E.nbolsa[ev]) {
+        int previous = E.ultimaFrase[ev];
+        for (i = 0; i < count; i++) E.bolsa[ev][i] = i;
+        baraja(E.bolsa[ev], count);
+        E.nbolsa[ev] = count;
+        if (count > 1 && E.bolsa[ev][count - 1] == previous) {
+            int t = E.bolsa[ev][count - 1];
+            memmove(E.bolsa[ev] + 1, E.bolsa[ev], sizeof(int) * (count - 1));
+            E.bolsa[ev][0] = t;
+        }
+    }
+    idx = E.bolsa[ev][--E.nbolsa[ev]];
+    E.ultimaFrase[ev] = idx;
+    return idx;
+}
+
+static void reactRival(int ev, int speak, int importance)
+{
+    int idx = pickLine(ev);
+    g_gesto = GESTO_EV[ev];
+    g_gestoGrande = importance >= 2;
+    g_gestoT = g_emoteT = g_lineaT = ahora();
+    E.evento = ev; E.frase = idx;
+    if (speak) { voz(E.rival, ev, idx, importance); E.lastSpoke = E.trick; }
+    g_sucio = 1;
+}
+
+static void setMessage(const char *a, const char *b, int cante)
+{
+    strncpy(g_msg1, a, sizeof(g_msg1) - 1); g_msg1[sizeof(g_msg1) - 1] = 0;
+    strncpy(g_msg2, b, sizeof(g_msg2) - 1); g_msg2[sizeof(g_msg2) - 1] = 0;
+    g_msgCante = cante;
+    g_sucio = 1;
+}
+
+static void addPoints(int who, int points)
+{
+    int i;
+    if (!points) return;
+    if (E.scores[who] < BUENAS && E.scores[who] + points >= BUENAS && !E.buenasSaid[who]) {
+        E.buenasSaid[who] = 1;
+        E.crossedBuenas = who;
+    }
+    E.scores[who] += points;
+    E.handScores[who] += points;
+    for (i = 0; i < 6; i++) if (!g_chips[i].pts || ahora() - g_chips[i].t > 1400) break;
+    if (i < 6) { g_chips[i].who = who; g_chips[i].pts = points; g_chips[i].t = ahora(); }
+}
+
+static void vuela(int carta, int x0, int y0, int x1, int y1, int dur, int recoger)
+{
+    int i;
+    for (i = 0; i < 4; i++) if (!g_vuelo[i].activo) break;
+    if (i == 4) i = 0;
+    g_vuelo[i].carta = carta; g_vuelo[i].x0 = x0; g_vuelo[i].y0 = y0; g_vuelo[i].x1 = x1; g_vuelo[i].y1 = y1;
+    g_vuelo[i].dur = dur; g_vuelo[i].t0 = ahora(); g_vuelo[i].activo = 1; g_vuelo[i].recoger = recoger;
+}
+
+/* ======================= desarrollo de la partida ======================= */
+
+static int g_rotacion[NRIVALES], g_nrotacion = 0;
+static int nextRival(int previous)
+{
+    int i;
+    if (!g_nrotacion) {
+        for (i = 0; i < NRIVALES; i++) g_rotacion[i] = i;
+        baraja(g_rotacion, NRIVALES);
+        if (g_rotacion[0] == previous) { int t = g_rotacion[0]; memmove(g_rotacion, g_rotacion + 1, sizeof(int) * (NRIVALES - 1)); g_rotacion[NRIVALES - 1] = t; }
+        g_nrotacion = NRIVALES;
+    }
+    i = g_rotacion[0];
+    memmove(g_rotacion, g_rotacion + 1, sizeof(int) * (NRIVALES - 1));
+    g_nrotacion--;
+    return i;
+}
+
+static void hideCanteOptions(void) { E.pendingCante = 0; E.npending = 0; E.pendingSwap = 0; g_sucio = 1; }
+
+static void dealHand(void)
+{
+    int deck[40], i, k;
+    for (i = 0; i < 40; i++) deck[i] = i;
+    baraja(deck, 40);
+    E.triunfo = deck[39]; E.paloTriunfo = PALO(E.triunfo);
+    for (i = 0; i < 6; i++) { E.mano[YO][i] = deck[i]; E.mano[EL][i] = deck[6 + i]; }
+    E.n[YO] = E.n[EL] = 6;
+    for (k = 0, i = 12; i < 39; i++) E.mazo[k++] = deck[i];
+    E.nmazo = k;
+    E.nmesa = 0; memset(E.visto, 0, sizeof(E.visto)); E.nvistos = 0;
+    E.turno = E.leader; E.lastTrickWinner = -1; E.lastTrickPoints = 0; E.canteRight = -1;
+    E.tricksWon[0] = E.tricksWon[1] = 0; E.handScores[0] = E.handScores[1] = 0;
+    E.cantados[0] = E.cantados[1] = 0;
+    E.trick = 1; E.busy = 0; E.ended = 0; E.betweenHands = 0; E.arrastreAnnounced = 0;
+    E.pairNotified = 0; E.cpuLostRun = 0; E.crossedBuenas = -1; E.turnSince = 0; E.hurried = 0;
+    hideCanteOptions();
+    g_ov = OV_NADA;
+}
+
+static void newGame(int speak)
+{
+    int rival;
+    resetTimers();
+    g_fx = 0;
+    paraVoz();
+    rival = nextRival(g_hayPartida ? E.rival : -1);
+    memset(&E, 0, sizeof(E));
+    memset(E.ultimaFrase, -1, sizeof(E.ultimaFrase));
+    E.rival = rival; E.lastSpoke = -9; E.hand = 1; E.leader = YO;
+    g_hayPartida = 1;
+    dealHand();
+    reactRival(EV_HELLO, speak, 1);
+    setMessage("Tu turno", "Partida a 101 · elige una carta", 0);
+    refresca();
+}
+
+static void cpuPlay(int a);
+static void startNextHand(void)
+{
+    char t[160];
+    resetTimers();
+    E.hand++;
+    E.vueltas = 1;
+    E.leader = OTRO(E.leader);
+    dealHand();
+    refresca();
+    if (E.turno == EL) {
+        strcpy(t, "De vueltas · sale "); cat(t, RIVAL_NOMBRE[E.rival]);
+        setMessage(t, "Gana quien llegue antes a 101", 0);
+        later(cpuPlay, 0, 1100);
+    } else setMessage("De vueltas · sales tú", "Gana quien llegue antes a 101", 0);
+}
+
+static void resolveTrick(int a);
+static void playCard(int who, int card)
+{
+    int legal[8], nl, i, x0, y0, x1, y1;
+    if (E.busy || E.ended || E.turno != who) return;
+    nl = legalCards(who, legal);
+    if (!tiene(legal, nl, card)) { toast("En arrastre debes asistir, montar o fallar si puedes."); return; }
+    /* animación: de la mano al hueco de la mesa */
+    if (who == YO) {
+        int orden[8], n = manoOrdenada(orden);
+        for (i = 0; i < n && orden[i] != card; i++) ;
+        posManoYo(i, n, &x0, &y0); y0 -= S(8);
+    } else {
+        for (i = 0; i < E.n[EL] && E.mano[EL][i] != card; i++) ;
+        posManoEl(i, E.n[EL], &x0, &y0);
+    }
+    posHueco(who, &x1, &y1);
+    vuela(card, x0, y0, x1, y1, 200, 0);
+    quitaDeMano(who, card);
+    E.mesa[E.nmesa] = card; E.mesaQuien[E.nmesa] = who; E.nmesa++;
+    if (who == YO) E.turnSince = 0;
+    efecto(EF_CARD, 0);
+    if (E.nmesa == 2) {
+        E.busy = 1;
+        setMessage("Baza en juego", "", 0);
+        later(resolveTrick, 0, 800);
+    } else {
+        E.turno = OTRO(who);
+        if (E.turno == EL) {
+            int tough = P(card) >= 10 || PALO(card) == E.paloTriunfo;
+            char t[100];
+            g_gesto = G_THINK; g_gestoT = ahora();
+            if (E.trick > 1 && E.trick - E.lastSpoke > 2 && azar01() < (tough ? 0.3 : 0.08)) reactRival(EV_THINK, 1, 1);
+            strcpy(t, "Turno de "); cat(t, RIVAL_NOMBRE[E.rival]);
+            setMessage(t, "Pensando…", 0);
+            later(cpuPlay, 0, tough ? 950 : 650);
+        } else setMessage("Tu turno", "Responde a la carta", 0);
+    }
+    refresca();
+}
+
+static void cpuPlay(int a)
+{
+    int cards[8], nc, lead, pick;
+    (void)a;
+    if (E.ended || E.busy || E.turno != EL) return;
+    nc = legalCards(EL, cards);
+    if (!nc) return;
+    lead = E.nmesa ? E.mesa[0] : -1;
+    pick = (E.nmazo || E.triunfo >= 0) ? chooseStockCard(cards, nc, lead) : chooseDragCard(cards, nc, lead);
+    playCard(EL, pick);
+}
+
+/* Sonido y comentario del rival según lo que ha pasado de verdad en la baza. */
+static void reactToTrick(int winner, int points, int lastTrick, int aboutToSing)
+{
+    int rivalWins = winner == EL, first = E.mesa[0], second = E.mesa[1], firstWho = E.mesaQuien[0];
+    int won = firstWho == winner ? first : second, lost = firstWho == winner ? second : first;
+    int cut = winner != firstWho && PALO(won) == E.paloTriunfo && PALO(lost) != E.paloTriunfo;
+    int juicy = P(lost) >= 10, crossed, ev, importance, resting;
+    double chance;
+    if (cut) efecto(EF_CUT, 0);
+    if (rivalWins && juicy) efecto(EF_SAD, cut ? 0.26 : 0);
+    else if (!rivalWins && points >= 10) efecto(EF_COINS, cut ? 0.2 : 0);
+    else if (!rivalWins && points) efecto(EF_WIN, 0);
+    else if (!points) efecto(EF_ZERO, 0);
+
+    E.cpuLostRun = rivalWins ? 0 : E.cpuLostRun + 1;
+    crossed = E.crossedBuenas;
+    E.crossedBuenas = -1;
+    if (lastTrick || aboutToSing) return;
+    if (rivalWins) {
+        if (cut && juicy) { ev = EV_CUT; chance = 1; importance = 2; }
+        else if (points >= 20) { ev = EV_BIGWIN; chance = 0.75; importance = 2; }
+        else if (cut) { ev = EV_CUT; chance = 0.3; importance = 1; }
+        else if (!points) { ev = EV_ZERO; chance = 0.22; importance = 1; }
+        else { ev = EV_WIN; chance = 0.22; importance = 1; }
+    } else {
+        int rivalLostBig = lost == first && juicy;
+        if (cut && rivalLostBig) { ev = EV_TRUMPED; chance = 1; importance = 2; }
+        else if (juicy || points >= 20) { ev = EV_BIGLOSE; chance = 0.8; importance = 2; }
+        else if (cut) { ev = EV_TRUMPED; chance = 0.35; importance = 1; }
+        else if (!points) { ev = EV_ZERO; chance = 0.22; importance = 1; }
+        else { ev = EV_LOSE; chance = 0.22; importance = 1; }
+    }
+    if (importance < 2 && crossed >= 0) { ev = crossed == EL ? EV_BUENAS : EV_PLAYERBUENAS; chance = 0.85; importance = 2; }
+    else if (importance < 2 && (E.cpuLostRun == 3 || E.cpuLostRun == 6)) { ev = EV_STREAK; chance = 0.8; importance = 2; }
+    resting = importance < 2 && (E.trick < 2 || E.trick - E.lastSpoke < 3);
+    reactRival(ev, !resting && azar01() < chance, importance);
+}
+
+static void finishMatch(int winner, int reason);
+static void finishOut(int winner) { finishMatch(winner, 0); }
+static int reachedTarget(int who) { return E.vueltas && E.scores[who] >= META; }
+static void trasBaza(int winner);
+
+static void resolveTrick(int a)
+{
+    int winner = winnerOfTrick(), points = P(E.mesa[0]) + P(E.mesa[1]), lastTrick, rivalWins, aboutToSing;
+    char t[100], u[60];
+    (void)a;
+    addPoints(winner, points);
+    E.tricksWon[winner]++;
+    marcaVista(E.mesa[0]); marcaVista(E.mesa[1]);
+    E.lastTrickWinner = winner;
+    E.lastTrickPoints = points;
+    E.turno = winner;
+    lastTrick = !E.n[YO] && !E.n[EL];
+    rivalWins = winner == EL;
+    aboutToSing = rivalWins && !lastTrick && (eligibleCantes(EL) || canSwapAfterTrick(EL));
+    reactToTrick(winner, points, lastTrick, aboutToSing);
+    if (rivalWins) { strcpy(t, "Baza para "); cat(t, RIVAL_NOMBRE[E.rival]); } else strcpy(t, "Baza para ti");
+    if (points) { strcpy(u, "+"); catInt(u, points); cat(u, " tantos"); } else strcpy(u, "Sin tantos");
+    setMessage(t, u, 0);
+    refresca();
+    if (reachedTarget(winner)) { later(finishOut, winner, 1100); return; }
+    later(trasBaza, winner, 850);
+}
+
+/* Tras ganar una baza: primero se puede cambiar el siete (antes de robar, mientras quede mazo),
+   luego se roba y, ya con la carta nueva, quien ganó la baza puede cantar.
+   Quien ha perdido la baza no puede cantar. */
+static void showOptions(int who, int possibleMask, int swap);
+static void roba(int winner);
+static void continua(int winner);
+
+static void swapSeven(int who)
+{
+    int seven = E.paloTriunfo * 10 + I_SIETE, taken = E.triunfo, i;
+    char t[100], u[100];
+    if (!canSwapSeven(who)) return;
+    for (i = 0; i < E.n[who]; i++) if (E.mano[who][i] == seven) E.mano[who][i] = taken;
+    E.triunfo = seven;
+    efecto(EF_SWAP, 0);
+    if (who == EL) reactRival(EV_SWAP, 1, 2);
+    if (who == YO) strcpy(t, "Cambias el siete"); else { strcpy(t, RIVAL_NOMBRE[E.rival]); cat(t, " cambia el siete"); }
+    strcpy(u, who == YO ? "Te llevas " : "Se lleva "); cat(u, RANGO_MINUS[IDX(taken)]); cat(u, " de triunfo");
+    setMessage(t, u, 1);
+    refresca();
+}
+
+static void trasBaza(int winner)
+{
+    E.nmesa = 0;
+    {   /* las dos cartas se van hacia quien gana la baza */
+        int x, y, tx = S(CX - 44), ty = winner == EL ? S(10) : S(400);
+        posHueco(E.mesaQuien[0], &x, &y); vuela(E.mesa[0], x, y, tx, ty, 260, 1);
+        posHueco(E.mesaQuien[1], &x, &y); vuela(E.mesa[1], x, y, tx, ty, 260, 1);
+    }
+    E.canteRight = winner;
+    if (E.ended) return;
+    if (canSwapSeven(winner)) {
+        if (winner == EL) { swapSeven(EL); later(roba, EL, 1500); return; }
+        showOptions(YO, 0, 1);
+        return;
+    }
+    roba(winner);
+}
+
+static void checkCante(int who)
+{
+    int possible = hasCanteRight(who) ? eligibleCantes(who) : 0, lista[4];
+    if (E.ended) return;
+    if (!possible) { continua(who); return; }
+    if (who == EL) {
+        listaCantes(possible, lista);
+        {
+            /* announceCante */
+            int suit = lista[0], points = cantePoints(suit);
+            char t[100], u[100];
+            E.canteRight = -1;
+            E.cantados[EL] |= 1 << suit;
+            addPoints(EL, points);
+            efecto(points == 40 ? EF_FORTY : EF_TWENTY, 0);
+            reactRival(points == 40 ? EV_FORTY : EV_TWENTY, 1, 3);
+            strcpy(t, "¡"); cat(t, RIVAL_NOMBRE[E.rival]); cat(t, " canta las "); catInt(t, points); cat(t, "!");
+            if (suit == E.paloTriunfo) strcpy(u, "Rey y Sota de triunfo"); else { strcpy(u, "Rey y Sota de "); cat(u, PALO_NOMBRE[suit]); }
+            setMessage(t, u, 1);
+            refresca();
+            if (reachedTarget(EL)) { later(finishOut, EL, 1600); return; }
+            later(continua, EL, 1750);
+        }
+        return;
+    }
+    showOptions(YO, possible, 0);
+}
+
+static void showOptions(int who, int possibleMask, int swap)
+{
+    (void)who;
+    E.pendingCante = 1;
+    E.pendingWinner = YO;
+    E.pendingSwap = swap;
+    E.npending = listaCantes(possibleMask, E.pendingPossible);
+    setMessage(E.npending ? "¡Puedes cantar!" : "Puedes cambiar el siete",
+               swap ? "Has ganado la baza: puedes cambiarlo antes de robar" : "Has ganado la baza", 0);
+    refresca();
+}
+
+static void playerSwap(void)
+{
+    if (!E.pendingCante || !E.pendingSwap) return;
+    hideCanteOptions();
+    swapSeven(YO);
+    later(roba, YO, 900);
+}
+static void singCante(int suit)
+{
+    int points, i, ok = 0;
+    char t[100], u[100];
+    if (!E.pendingCante) return;
+    for (i = 0; i < E.npending; i++) if (E.pendingPossible[i] == suit) ok = 1;
+    if (!ok || !hasCanteRight(YO) || !(eligibleCantes(YO) & (1 << suit))) return;
+    points = cantePoints(suit);
+    E.canteRight = -1;
+    E.cantados[YO] |= 1 << suit;
+    addPoints(YO, points);
+    hideCanteOptions();
+    efecto(points == 40 ? EF_FORTY : EF_TWENTY, 0);
+    reactRival(EV_YOUSING, azar01() < 0.85, 2);
+    strcpy(t, "¡Cantas las "); catInt(t, points); cat(t, "!");
+    if (suit == E.paloTriunfo) strcpy(u, "Rey y Sota de triunfo"); else { strcpy(u, "Rey y Sota de "); cat(u, PALO_NOMBRE[suit]); }
+    setMessage(t, u, 1);
+    refresca();
+    if (reachedTarget(YO)) { later(finishOut, YO, 1600); return; }
+    later(continua, YO, 1300);
+}
+static void declineCante(void)
+{
+    int swapStage;
+    if (!E.pendingCante) return;
+    swapStage = E.pendingSwap && !E.npending;
+    hideCanteOptions();
+    if (swapStage) roba(YO);              /* no cambia el siete: roba y aún puede cantar */
+    else { E.canteRight = -1; continua(YO); }
+}
+
+static void drawOne(int who)
+{
+    int c = -1;
+    if (E.nmazo) c = E.mazo[--E.nmazo];
+    else if (E.triunfo >= 0) { c = E.triunfo; E.triunfo = -1; }
+    if (c >= 0) E.mano[who][E.n[who]++] = c;
+}
+
+static void endHand(int a);
+static void roba(int winner)
+{
+    char t[100];
+    if (E.ended) return;
+    if (E.nmazo || E.triunfo >= 0) {
+        drawOne(winner);
+        drawOne(OTRO(winner));
+        efecto(EF_DRAW, 0);
+        if (winner == YO) setMessage("Robando cartas", "Robas primero", 0);
+        else { strcpy(t, "Roba primero "); cat(t, RIVAL_NOMBRE[E.rival]); setMessage("Robando cartas", t, 0); }
+        if (!E.nmazo && E.triunfo < 0 && !E.arrastreAnnounced) {
+            E.arrastreAnnounced = 1;
+            efecto(EF_ARRASTRE, 0.35);
+            reactRival(EV_ARRASTRE, 1, 2);
+            toast("¡Arrastre! Ahora hay que asistir y montar");
+        }
+    }
+    if (!E.n[YO] && !E.n[EL]) {
+        /* Las diez de últimas. */
+        E.canteRight = -1;
+        addPoints(winner, 10);
+        E.lastTrickPoints += 10;
+        reactRival(winner == EL ? EV_LAST : EV_LASTLOST, 1, 2);
+        if (winner == EL) { strcpy(t, "Diez de últimas para "); cat(t, RIVAL_NOMBRE[E.rival]); setMessage(t, "+10 tantos", 0); }
+        else setMessage("¡Diez de últimas para ti!", "+10 tantos", 0);
+        refresca();
+        later(endHand, 0, 1300);
+        return;
+    }
+    refresca();
+    checkCante(winner);
+}
+
+static void sigueTurno(int winner);
+static void continua(int winner)
+{
+    E.canteRight = -1;
+    hideCanteOptions();
+    E.trick++;
+    refresca();
+    later(sigueTurno, winner, 550);
+}
+static void sigueTurno(int winner)
+{
+    char t[100];
+    E.busy = 0;
+    E.turno = winner;
+    if (winner == EL) {
+        strcpy(t, "Turno de "); cat(t, RIVAL_NOMBRE[E.rival]);
+        setMessage(t, "Pensando…", 0);
+        cpuPlay(0);
+    } else {
+        setMessage("Tu turno", "Abre la siguiente baza", 0);
+        refresca();
+    }
+}
+
+/* Fin de una mano: si alguien llega a 101 gana quien más tenga; si no, se juega de vueltas. */
+static void endHand(int a)
+{
+    int player = E.scores[YO], cpu = E.scores[EL];
+    (void)a;
+    E.ended = 1;
+    if ((player > cpu ? player : cpu) >= META) {
+        int winner = player == cpu ? E.lastTrickWinner : player > cpu ? YO : EL;
+        finishMatch(winner, player == cpu ? 1 : 2);
+        return;
+    }
+    E.betweenHands = 1;
+    guarda();
+    g_fx = 0;
+    reactRival(EV_VUELTAS, 1, 2);
+    efecto(EF_VUELTAS, 0);
+    g_resIcono = IC_VUELTAS;
+    strcpy(g_resTitulo, "¡De vueltas!");
+    g_resFinal[YO] = player; g_resFinal[EL] = cpu;
+    strcpy(g_resTexto, "Nadie llega a 101. Se juega otra mano conservando los tantos: "
+                       "el primero que llegue a 101 se va y gana. ");
+    cat(g_resTexto, RIVAL_NOMBRE[E.rival]); cat(g_resTexto, ": «"); cat(g_resTexto, lineaRival()); cat(g_resTexto, "»");
+    g_resRecord[0] = 0;
+    strcpy(g_resBoton, "Jugar de vueltas");
+    g_ov = OV_RESULTADO;
+    g_sucio = 1;
+}
+
+static void borraPartida(void);
+/* reason: 0 se va de vueltas, 1 empate, 2 fin de mano */
+static void finishMatch(int winner, int reason)
+{
+    int win = winner == YO, player = E.scores[YO], cpu = E.scores[EL];
+    const char *nom = RIVAL_NOMBRE[E.rival];
+    resetTimers();
+    E.ended = 1; E.matchOver = 1; E.busy = 1;
+    hideCanteOptions();
+    g_resIcono = win ? IC_TROFEO : IC_PLUMA;
+    if (win) strcpy(g_resTitulo, "¡Partida para ti!"); else { strcpy(g_resTitulo, "Partida para "); cat(g_resTitulo, nom); }
+    g_resFinal[YO] = player; g_resFinal[EL] = cpu;
+    reactRival(win ? EV_ENDLOSE : EV_ENDWIN, 1, 2);
+    efecto(win ? EF_FANFARE : EF_SAD, 0);
+    rankRecord(win, player, cpu, 0);
+    borraPartida();
+    g_fx = win ? 1 : 2; g_fxT = ahora();
+    g_resTexto[0] = 0;
+    if (reason == 0) {
+        if (win) cat(g_resTexto, "Llegas a 101 de vueltas y te vas.");
+        else { cat(g_resTexto, nom); cat(g_resTexto, " llega a 101 de vueltas y se va."); }
+    } else if (reason == 1) cat(g_resTexto, "Empate por encima de 101: decide la última baza.");
+    else if (E.vueltas) cat(g_resTexto, "Se cierra la partida de vueltas.");
+    else if (win) cat(g_resTexto, "Ganas en buenas, sin necesidad de vueltas.");
+    else { cat(g_resTexto, nom); cat(g_resTexto, " gana en buenas, sin necesidad de vueltas."); }
+    cat(g_resTexto, " "); cat(g_resTexto, nom); cat(g_resTexto, ": «"); cat(g_resTexto, lineaRival()); cat(g_resTexto, "»");
+    rankSummary(g_resRecord);
+    strcpy(g_resBoton, "Nueva partida");
+    g_ov = OV_RESULTADO;
+    g_sucio = 1;
+}
+
+/* Avisa una vez por palo cuando tienes Rey y Sota sin cantar. */
+static void notifyPairs(void)
+{
+    int fresh, s, suit = -1, points;
+    char t[200];
+    if (E.ended || !g_hayPartida) return;
+    fresh = eligibleCantes(YO) & ~E.pairNotified;
+    if (!fresh) return;
+    E.pairNotified |= fresh;
+    if (E.pendingCante) return;
+    if (fresh & (1 << E.paloTriunfo)) suit = E.paloTriunfo;
+    else for (s = 0; s < 4; s++) if (fresh & (1 << s)) { suit = s; break; }
+    points = cantePoints(suit);
+    strcpy(t, "Tienes las "); catInt(t, points); cat(t, " en "); cat(t, points == 40 ? "triunfo" : PALO_NOMBRE[suit]);
+    cat(t, ": gana una baza para cantarlas");
+    toast(t);
+}
+
+static void refresca(void)
+{
+    g_sucio = 1;
+    notifyPairs();
+    if (!E.busy && !E.ended && E.turno == YO && !E.pendingCante) guarda();
+}
+
+static void toast(const char *t)
+{
+    double d = letras(t) / 18.0;
+    strncpy(g_toast, t, sizeof(g_toast) - 1); g_toast[sizeof(g_toast) - 1] = 0;
+    g_toastT = ahora();
+    g_toastDur = (DWORD)((d > 2.6 ? d : 2.6) * 1000);
+    g_sucio = 1;
+}
+
+static void checkIdle(void)
+{
+    if (E.turno != YO || E.busy || E.ended || E.pendingCante || E.hurried || !g_hayPartida) return;
+    if (g_ov != OV_NADA) { E.turnSince = 0; return; }
+    if (!E.turnSince) E.turnSince = ahora();
+    else if (ahora() - E.turnSince > HURRY_AFTER) { E.hurried = 1; reactRival(EV_HURRY, 1, 1); }
+}
+
+/* botón "Nueva partida" */
+static void startSpeakingGame(void) { newGame(1); }
+static void nuevaPartida(void)
+{
+    int started;
+    if (E.ended && E.matchOver) { startSpeakingGame(); return; }
+    started = E.hand > 1 || E.scores[YO] + E.scores[EL] > 0 || E.trick > 1;
+    if (!started) { startSpeakingGame(); return; }
+    g_ov = OV_ABANDONAR; g_sucio = 1;
+}
+static void abandonar(void)
+{
+    rankRecord(0, E.scores[YO], E.scores[EL], 1);
+    borraPartida();
+    g_ov = OV_NADA;
+    startSpeakingGame();
+}
+static void botonResultado(void)
+{
+    g_fx = 0;
+    g_ov = OV_NADA;
+    if (E.matchOver) startSpeakingGame(); else startNextHand();
+}
+
+/* ======================= guardado en Guinote.dat ======================= */
+
+static int leeArchivo(const char *nombre, char *buf, int max);
+static int escribeArchivo(const char *nombre, const char *buf, int n);
+
+static void lista(char *t, const char *clave, const int *v, int n)
+{
+    int i;
+    cat(t, clave); cat(t, "=");
+    for (i = 0; i < n; i++) { if (i) cat(t, ","); catInt(t, v[i]); }
+    cat(t, "\n");
+}
+static void par(char *t, const char *clave, int v) { cat(t, clave); cat(t, "="); catInt(t, v); cat(t, "\n"); }
+static int g_hayGuardada = 0;            /* hay partida a medias que guardar */
+
+static void guarda(void)
+{
+    static char t[8000];
+    int i;
+    t[0] = 0;
+    cat(t, "# Guiñote de Sobremesa CE: ranking y partida a medias (lo escribe la app)\n");
+    par(t, "mudo", g_mudo); par(t, "sinvoces", g_sinVoces);
+    par(t, "ganadas", g_rank.wins); par(t, "perdidas", g_rank.losses);
+    par(t, "racha", g_rank.streak); par(t, "mejor", g_rank.best);
+    lista(t, "rival_g", g_rank.w, NRIVALES); lista(t, "rival_p", g_rank.l, NRIVALES);
+    for (i = 0; i < g_rank.nhist; i++) {
+        int v[6];
+        v[0] = g_rank.hist[i].fecha; v[1] = g_rank.hist[i].rival; v[2] = g_rank.hist[i].win;
+        v[3] = g_rank.hist[i].you; v[4] = g_rank.hist[i].them; v[5] = g_rank.hist[i].abandoned;
+        lista(t, "historia", v, 6);
+    }
+    if (g_hayPartida && !E.matchOver && (g_hayGuardada = 1)) {
+        int v[8];
+        par(t, "p_rival", E.rival);
+        lista(t, "p_tantos", E.scores, 2);
+        par(t, "p_mano", E.hand); par(t, "p_vueltas", E.vueltas); par(t, "p_sale", E.leader);
+        par(t, "p_entre", E.betweenHands);
+        lista(t, "p_tantosmano", E.handScores, 2);
+        lista(t, "p_yo", E.mano[YO], E.n[YO]); lista(t, "p_el", E.mano[EL], E.n[EL]);
+        lista(t, "p_mazo", E.mazo, E.nmazo);
+        par(t, "p_triunfo", E.triunfo); par(t, "p_palo", E.paloTriunfo);
+        lista(t, "p_vistas", E.vistos, E.nvistos);
+        for (i = 0; i < E.nmesa; i++) { v[2 * i] = E.mesa[i]; v[2 * i + 1] = E.mesaQuien[i]; }
+        lista(t, "p_mesa", v, E.nmesa * 2);
+        par(t, "p_ultima", E.lastTrickWinner); par(t, "p_ultimapts", E.lastTrickPoints);
+        lista(t, "p_bazas", E.tricksWon, 2);
+        par(t, "p_baza", E.trick); par(t, "p_arrastre", E.arrastreAnnounced);
+        lista(t, "p_cantados", E.cantados, 2);
+    }
+    escribeArchivo("Guinote.dat", t, (int)strlen(t));
+}
+static void borraPartida(void) { int h = g_hayPartida; g_hayPartida = 0; guarda(); g_hayPartida = h; }
+
+/* lee "clave=1,2,3" */
+static int valores(const char *txt, const char *clave, int *v, int max, int desde)
+{
+    const char *p = txt;
+    int kl = (int)strlen(clave), n = 0, vez = 0;
+    while (*p) {
+        if ((p == txt || p[-1] == '\n') && !strncmp(p, clave, kl) && p[kl] == '=') {
+            if (vez++ == desde) {
+                p += kl + 1;
+                while (*p && *p != '\n' && *p != '\r' && n < max) {
+                    v[n++] = atoi(p);
+                    while (*p && *p != ',' && *p != '\n') p++;
+                    if (*p == ',') p++;
+                }
+                return n;
+            }
+        }
+        p++;
+    }
+    return -1;
+}
+static int valor(const char *txt, const char *clave, int def) { int v; return valores(txt, clave, &v, 1, 0) == 1 ? v : def; }
+
+static int cargaDatos(void)
+{
+    static char t[8000];
+    int n = leeArchivo("Guinote.dat", t, sizeof(t) - 1), i, v[48], k;
+    if (n <= 0) return 0;
+    t[n] = 0;
+    g_mudo = valor(t, "mudo", 0); g_sinVoces = valor(t, "sinvoces", 0);
+    g_rank.wins = valor(t, "ganadas", 0); g_rank.losses = valor(t, "perdidas", 0);
+    g_rank.streak = valor(t, "racha", 0); g_rank.best = valor(t, "mejor", 0);
+    valores(t, "rival_g", g_rank.w, NRIVALES, 0); valores(t, "rival_p", g_rank.l, NRIVALES, 0);
+    for (i = 0; i < 15 && valores(t, "historia", v, 6, i) == 6; i++) {
+        g_rank.hist[i].fecha = v[0]; g_rank.hist[i].rival = v[1] % NRIVALES; g_rank.hist[i].win = v[2];
+        g_rank.hist[i].you = v[3]; g_rank.hist[i].them = v[4]; g_rank.hist[i].abandoned = v[5];
+    }
+    g_rank.nhist = i;
+    /* partida a medias */
+    k = valor(t, "p_rival", -1);
+    if (k < 0 || k >= NRIVALES) return 0;
+    memset(&E, 0, sizeof(E));
+    memset(E.ultimaFrase, -1, sizeof(E.ultimaFrase));
+    E.rival = k; E.lastSpoke = -9;
+    if (valores(t, "p_tantos", E.scores, 2, 0) != 2) return 0;
+    E.buenasSaid[YO] = E.scores[YO] >= BUENAS; E.buenasSaid[EL] = E.scores[EL] >= BUENAS;
+    E.hand = valor(t, "p_mano", 1); E.vueltas = valor(t, "p_vueltas", 0); E.leader = valor(t, "p_sale", 0) ? EL : YO;
+    g_hayPartida = 1;
+    reactRival(EV_HELLO, 0, 1);
+    if (valor(t, "p_entre", 0)) {
+        E.hand--;
+        E.leader = OTRO(E.leader);
+        startNextHand();
+        toast("Partida recuperada");
+        return 1;
+    }
+    valores(t, "p_tantosmano", E.handScores, 2, 0);
+    E.n[YO] = valores(t, "p_yo", E.mano[YO], 6, 0);
+    E.n[EL] = valores(t, "p_el", E.mano[EL], 6, 0);
+    E.nmazo = valores(t, "p_mazo", E.mazo, 40, 0);
+    if (E.n[YO] < 0 || E.n[EL] < 0 || E.nmazo < 0) { g_hayPartida = 0; return 0; }
+    E.triunfo = valor(t, "p_triunfo", -1); E.paloTriunfo = valor(t, "p_palo", 0) & 3;
+    n = valores(t, "p_vistas", v, 40, 0);
+    for (i = 0; i < n; i++) if (v[i] >= 0 && v[i] < 40) marcaVista(v[i]);
+    n = valores(t, "p_mesa", v, 4, 0);
+    E.nmesa = n > 0 ? n / 2 : 0;
+    for (i = 0; i < E.nmesa; i++) { E.mesa[i] = v[2 * i]; E.mesaQuien[i] = v[2 * i + 1]; }
+    E.turno = YO;
+    E.lastTrickWinner = valor(t, "p_ultima", -1); E.lastTrickPoints = valor(t, "p_ultimapts", 0);
+    E.canteRight = -1;
+    valores(t, "p_bazas", E.tricksWon, 2, 0);
+    valores(t, "p_cantados", E.cantados, 2, 0);
+    E.trick = valor(t, "p_baza", 1); E.arrastreAnnounced = valor(t, "p_arrastre", 0);
+    E.crossedBuenas = -1;
+    /* comprobación: tienen que estar las 40 cartas una sola vez */
+    {
+        int cuenta[40], ok = 1;
+        memset(cuenta, 0, sizeof(cuenta));
+        for (i = 0; i < E.n[YO]; i++) cuenta[E.mano[YO][i] % 40]++;
+        for (i = 0; i < E.n[EL]; i++) cuenta[E.mano[EL][i] % 40]++;
+        for (i = 0; i < E.nmazo; i++) cuenta[E.mazo[i] % 40]++;
+        for (i = 0; i < E.nmesa; i++) cuenta[E.mesa[i] % 40]++;
+        for (i = 0; i < E.nvistos; i++) cuenta[E.vistos[i]]++;
+        if (E.triunfo >= 0) cuenta[E.triunfo % 40]++;
+        for (i = 0; i < 40; i++) if (cuenta[i] != 1) ok = 0;
+        if (!ok) { g_hayPartida = 0; return 0; }
+    }
+    g_ov = OV_NADA;
+    hideCanteOptions();
+    setMessage("Partida recuperada", E.nmesa ? "Responde a la carta" : "Tu turno", 0);
+    refresca();
+    return 1;
+}
+
+/* ======================= voces de los rivales ======================= */
+
+static int g_vozSonando = 0, g_vozPrio = 0, g_hayCola = 0, g_cola[4];
+static int vozReproduce(int rival, int ev, int idx);   /* según plataforma: 1 si suena */
+static void vozCorta(void);
+
+static void hablaSinVoz(int rival, int ev, int idx)
+{
+    double s = letras(FRASES[rival][ev][idx]) * 0.055;
+    if (s < 1.2) s = 1.2;
+    if (s > 4) s = 4;
+    g_hablaHasta = ahora() + (DWORD)(s * 1000);
+}
+static void vozPlay(int rival, int ev, int idx, int imp)
+{
+    vozCorta();
+    g_hablaVoz = 0;
+    if (vozReproduce(rival, ev, idx)) { g_vozSonando = 1; g_vozPrio = imp; g_hablaVoz = 1; g_hablaHasta = 0; }
+    else { g_vozSonando = 0; g_vozPrio = 0; hablaSinVoz(rival, ev, idx); }
+}
+/* Más importante interrumpe; igual o menos importante espera turno si importa (>= 2) o se descarta. */
+static void voz(int rival, int ev, int idx, int imp)
+{
+    if (g_mudo || g_sinVoces) { hablaSinVoz(rival, ev, idx); return; }
+    if (!g_vozSonando || imp > g_vozPrio) { g_hayCola = 0; vozPlay(rival, ev, idx, imp); return; }
+    if (imp >= 2) { g_hayCola = 1; g_cola[0] = rival; g_cola[1] = ev; g_cola[2] = idx; g_cola[3] = imp; }
+}
+static void vozTerminada(void)
+{
+    g_vozSonando = 0; g_vozPrio = 0; g_hablaVoz = 0;
+    g_sucio = 1;
+    if (g_hayCola) {
+        g_hayCola = 0;
+        if (!g_mudo && !g_sinVoces) vozPlay(g_cola[0], g_cola[1], g_cola[2], g_cola[3]);
+    }
+}
+static void paraVoz(void)
+{
+    g_hayCola = 0;
+    vozCorta();
+    g_vozSonando = 0; g_vozPrio = 0; g_hablaVoz = 0; g_hablaHasta = 0;
+}
+
+#ifdef PREVIEW
+static int vozReproduce(int rival, int ev, int idx) { (void)rival; (void)ev; (void)idx; return 0; }
+static void vozCorta(void) { }
+static void efecto(int ef, double retraso) { (void)ef; (void)retraso; }
+#else
+
+/* ======================= audio: mezclador propio con waveOut =======================
+   Un solo canal de salida (22050 Hz, mono, 16 bits) donde se mezclan la voz y los efectos.
+   Se abre solo mientras suena algo, para no quedarse con el audio de la radio. */
+
+#define FREC 22050
+#define NBUF 4
+#define BUFM 1024
+typedef struct { short *pcm; int n, pos, propio; } CANAL;
+static CANAL g_cvoz, g_cef[6];
+static short *g_efPcm[NEFECTOS];
+static int g_efN[NEFECTOS];
+static HWAVEOUT g_wo = NULL;
+static WAVEHDR g_wh[NBUF];
+static short g_wbuf[NBUF][BUFM];
+static int g_wlibre[NBUF];
+static int g_silencio = 0, g_volumen = 100, g_audioMal = 0;
+static HWND g_hwnd;
+
+/* --- síntesis de los efectos (los mismos sonidos del juego web) --- */
+static float *g_sint = NULL;
+static int g_sintN = 0;
+#define SINTMAX (FREC * 3)
+static int segs(double s) { return (int)(s * FREC); }
+static void tono(double f, double ini, double dur, double vol, int tipo /*0 seno 1 triángulo 2 sierra*/, double hasta)
+{
+    int a = segs(ini), n = segs(dur), i, sub = segs(0.012);
+    double fase = 0, kf = hasta > 0 ? pow(hasta / f, 1.0 / n) : 1, g = 0.001;
+    double kUp = pow(vol / 0.001, 1.0 / (sub > 0 ? sub : 1)), kDown = pow(0.001 / vol, 1.0 / (n - sub > 0 ? n - sub : 1));
+    for (i = 0; i < n && a + i < SINTMAX; i++) {
+        double s;
+        if (tipo == 0) s = sin(fase * 2 * PI);
+        else if (tipo == 1) s = fase < 0.5 ? 4 * fase - 1 : 3 - 4 * fase;
+        else s = 2 * fase - 1;
+        g_sint[a + i] += (float)(s * g);
+        g = i < sub ? g * kUp : g * kDown;
+        fase += f / FREC; if (fase >= 1) fase -= 1;
+        f *= kf;
+    }
+    if (a + i > g_sintN) g_sintN = a + i;
+}
+static void papel(double ini, double dur, double vol, double f, int paso_bajo)
+{
+    int a = segs(ini), n = segs(dur), i;
+    double w0 = 2 * PI * f / FREC, al = sin(w0) / 2, cw = cos(w0), b0, b1, b2, a0, a1, a2;
+    double x1 = 0, x2 = 0, y1 = 0, y2 = 0, g = vol, k = pow(0.001 / vol, 1.0 / n);
+    if (paso_bajo) { b0 = (1 - cw) / 2; b1 = 1 - cw; b2 = (1 - cw) / 2; }
+    else { b0 = al; b1 = 0; b2 = -al; }
+    a0 = 1 + al; a1 = -2 * cw; a2 = 1 - al;
+    for (i = 0; i < n && a + i < SINTMAX; i++) {
+        double x = azar(20001) / 10000.0 - 1, y = (b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2) / a0;
+        x2 = x1; x1 = x; y2 = y1; y1 = y;
+        g_sint[a + i] += (float)(y * g);
+        g *= k;
+    }
+    if (a + i > g_sintN) g_sintN = a + i;
+}
+static void notas(const int *f, int n, double paso, double largo, double vol, int tipo)
+{ int i; for (i = 0; i < n; i++) tono(f[i], paso * i, largo, vol, tipo, 0); }
+
+static void sintetiza(int ef)
+{
+    int i;
+    if (!g_sint) g_sint = (float *)malloc(sizeof(float) * SINTMAX);
+    if (!g_sint) return;
+    memset(g_sint, 0, sizeof(float) * SINTMAX);
+    g_sintN = 0;
+    switch (ef) {
+    case EF_CARD: papel(0, 0.09, 0.19, 1700, 0); tono(130, 0, 0.065, 0.075, 0, 0); break;
+    case EF_DRAW: papel(0, 0.10, 0.12, 1250, 0); papel(0.11, 0.09, 0.10, 1850, 0); break;
+    case EF_WIN: { static const int f[] = { 392, 523 }; notas(f, 2, 0.085, 0.18, 0.065, 0); break; }
+    case EF_COINS: {
+        static const double d[] = { 0, 0.07, 0.15, 0.26 };
+        for (i = 0; i < 4; i++) { tono(1760 + i * 140, d[i], 0.12, 0.05, 1, 0); tono(2637 + i * 90, d[i] + 0.01, 0.08, 0.025, 0, 0); }
+        break; }
+    case EF_CUT: papel(0, 0.16, 0.5, 300, 1); tono(95, 0, 0.2, 0.16, 0, 50); papel(0.015, 0.06, 0.25, 2400, 0); break;
+    case EF_SAD: {
+        static const int f[4][2] = { { 311, 294 }, { 294, 277 }, { 277, 262 }, { 262, 220 } };
+        for (i = 0; i < 4; i++) tono(f[i][0], i * 0.32, i == 3 ? 0.75 : 0.28, 0.05, 2, f[i][1]);
+        break; }
+    case EF_ZERO: tono(220, 0, 0.14, 0.04, 1, 180); tono(165, 0.13, 0.2, 0.04, 1, 140); break;
+    case EF_SWAP: papel(0, 0.08, 0.14, 2000, 0); papel(0.09, 0.08, 0.14, 1500, 0);
+        tono(660, 0.17, 0.12, 0.045, 1, 0); tono(990, 0.24, 0.16, 0.045, 1, 0); break;
+    case EF_TWENTY: { static const int f[] = { 440, 554, 659 }; notas(f, 3, 0.085, 0.18, 0.065, 0); break; }
+    case EF_FORTY: { static const int f[] = { 392, 494, 587, 784 }; notas(f, 4, 0.09, 0.22, 0.07, 1); break; }
+    case EF_ARRASTRE: { static const int f[] = { 392, 370, 349, 330 }; notas(f, 4, 0.11, 0.2, 0.045, 1); break; }
+    case EF_VUELTAS: { static const int f[] = { 262, 330, 392, 330, 392, 523 }; notas(f, 6, 0.09, 0.16, 0.055, 1); break; }
+    case EF_FANFARE: { static const int f[] = { 523, 523, 523, 659, 784 }; notas(f, 5, 0.1, 0.22, 0.06, 1);
+        tono(1047, 0.55, 0.6, 0.06, 1, 0); break; }
+    }
+    g_efPcm[ef] = (short *)malloc(sizeof(short) * (g_sintN + 1));
+    if (!g_efPcm[ef]) return;
+    for (i = 0; i < g_sintN; i++) {
+        double v = g_sint[i] * 2.4 * 32767;     /* en el coche, los efectos algo más fuertes */
+        g_efPcm[ef][i] = (short)(v > 32767 ? 32767 : v < -32767 ? -32767 : v);
+    }
+    g_efN[ef] = g_sintN;
+}
+
+static int audioActivo(void)
+{
+    int i;
+    if (g_cvoz.pcm && g_cvoz.pos < g_cvoz.n) return 1;
+    for (i = 0; i < 6; i++) if (g_cef[i].pcm && g_cef[i].pos < g_cef[i].n) return 1;
+    return 0;
+}
+static void mezclaAudio(short *o, int n)
+{
+    int i, k, vv = 236 * g_volumen / 100, ve = 256 * g_volumen / 100, acabaVoz = 0;
+    for (i = 0; i < n; i++) {
+        int s = 0;
+        CANAL *c = &g_cvoz;
+        if (c->pcm && c->pos < c->n) {
+            if (c->pos >= 0) s += c->pcm[c->pos] * vv >> 8;
+            if (++c->pos >= c->n) acabaVoz = 1;
+        }
+        for (k = 0; k < 6; k++) {
+            c = &g_cef[k];
+            if (c->pcm && c->pos < c->n) { if (c->pos >= 0) s += c->pcm[c->pos] * ve >> 8; c->pos++; }
+        }
+        o[i] = (short)(s > 32767 ? 32767 : s < -32767 ? -32767 : s);
+    }
+    if (audioActivo()) g_silencio = 0; else g_silencio += n;
+    if (acabaVoz) {
+        if (g_cvoz.propio) free(g_cvoz.pcm);
+        g_cvoz.pcm = NULL; g_cvoz.n = g_cvoz.pos = 0;
+        PostMessageW(g_hwnd, WM_APP + 2, 0, 0);     /* aviso: la voz ha terminado */
+    }
+}
+static void audioCierra(void)
+{
+    int i;
+    if (!g_wo) return;
+    waveOutReset(g_wo);
+    for (i = 0; i < NBUF; i++) waveOutUnprepareHeader(g_wo, &g_wh[i], sizeof(WAVEHDR));
+    waveOutClose(g_wo);
+    g_wo = NULL;
+}
+static void audioEscribe(int i)
+{
+    mezclaAudio(g_wbuf[i], BUFM);
+    g_wlibre[i] = 0;
+    if (waveOutWrite(g_wo, &g_wh[i], sizeof(WAVEHDR)) != MMSYSERR_NOERROR) g_wlibre[i] = 1;
+}
+static void audioArranca(void)
+{
+    int i;
+    if (g_audioMal) return;
+    if (!g_wo) {
+        WAVEFORMATEX f;
+        memset(&f, 0, sizeof(f));
+        f.wFormatTag = WAVE_FORMAT_PCM; f.nChannels = 1; f.nSamplesPerSec = FREC;
+        f.wBitsPerSample = 16; f.nBlockAlign = 2; f.nAvgBytesPerSec = FREC * 2;
+#ifdef UNDER_CE
+        if (waveOutOpen(&g_wo, WAVE_MAPPER, &f, (DWORD)g_hwnd, 0, CALLBACK_WINDOW) != MMSYSERR_NOERROR) {
+#else
+        if (waveOutOpen(&g_wo, WAVE_MAPPER, &f, (DWORD_PTR)g_hwnd, 0, CALLBACK_WINDOW) != MMSYSERR_NOERROR) {
+#endif
+            g_wo = NULL; g_audioMal = 1; return;
+        }
+        for (i = 0; i < NBUF; i++) {
+            memset(&g_wh[i], 0, sizeof(WAVEHDR));
+            g_wh[i].lpData = (LPSTR)g_wbuf[i];
+            g_wh[i].dwBufferLength = BUFM * 2;
+            waveOutPrepareHeader(g_wo, &g_wh[i], sizeof(WAVEHDR));
+            g_wlibre[i] = 1;
+        }
+    }
+    g_silencio = 0;
+    for (i = 0; i < NBUF; i++) if (g_wlibre[i]) audioEscribe(i);
+}
+/* MM_WOM_DONE: un trozo ya ha sonado */
+static void audioHecho(WAVEHDR *h)
+{
+    int i, pendientes = 0;
+    for (i = 0; i < NBUF; i++) if (h == &g_wh[i]) g_wlibre[i] = 1;
+    if (!g_wo) return;
+    if (audioActivo() || g_silencio < FREC) {
+        for (i = 0; i < NBUF; i++) if (h == &g_wh[i]) audioEscribe(i);
+    }
+    for (i = 0; i < NBUF; i++) if (!g_wlibre[i]) pendientes++;
+    if (!pendientes) audioCierra();
+}
+
+static void efecto(int ef, double retraso)
+{
+    int i, k = -1;
+    if (g_mudo || ef < 0 || ef >= NEFECTOS) return;
+    if (!g_efPcm[ef]) sintetiza(ef);
+    if (!g_efPcm[ef]) return;
+    for (i = 0; i < 6; i++) if (!g_cef[i].pcm || g_cef[i].pos >= g_cef[i].n) { k = i; break; }
+    if (k < 0) k = 0;
+    g_cef[k].pcm = g_efPcm[ef]; g_cef[k].n = g_efN[ef]; g_cef[k].pos = -(int)(retraso * FREC); g_cef[k].propio = 0;
+    audioArranca();
+}
+
+/* --- ficheros WAV de las voces: PCM de 16 bits o IMA ADPCM --- */
+static const int IMA_PASO[89] = { 7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45,
+    50, 55, 60, 66, 73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408,
+    449, 494, 544, 598, 658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499,
+    2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635,
+    13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767 };
+static const int IMA_IND[16] = { -1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8 };
+static int le16(const unsigned char *p) { return p[0] | (p[1] << 8); }
+static long le32(const unsigned char *p) { return (long)(p[0] | (p[1] << 8) | (p[2] << 16) | ((unsigned long)p[3] << 24)); }
+
+static int leeArchivoBin(const char *nombre, unsigned char **buf);
+static short *cargaWav(const char *nombre, int *n)
+{
+    unsigned char *b = NULL, *fmt = NULL, *dat = NULL;
+    long tam = leeArchivoBin(nombre, &b), pos = 12, ndat = 0;
+    int tag, canales, frec, alin, bits, i;
+    short *pcm = NULL;
+    *n = 0;
+    if (tam < 44 || memcmp(b, "RIFF", 4) || memcmp(b + 8, "WAVE", 4)) { free(b); return NULL; }
+    while (pos + 8 <= tam) {
+        long l = le32(b + pos + 4);
+        if (!memcmp(b + pos, "fmt ", 4)) fmt = b + pos + 8;
+        if (!memcmp(b + pos, "data", 4)) { dat = b + pos + 8; ndat = l < tam - pos - 8 ? l : tam - pos - 8; break; }
+        pos += 8 + l + (l & 1);
+    }
+    if (!fmt || !dat) { free(b); return NULL; }
+    tag = le16(fmt); canales = le16(fmt + 2); frec = (int)le32(fmt + 4); alin = le16(fmt + 12); bits = le16(fmt + 14);
+    if (canales != 1 || frec < 8000) { free(b); return NULL; }
+    if (tag == 1 && bits == 16) {
+        int m = (int)(ndat / 2);
+        pcm = (short *)malloc(sizeof(short) * (m + 1));
+        if (pcm) { for (i = 0; i < m; i++) pcm[i] = (short)le16(dat + 2 * i); *n = m; }
+    } else if (tag == 0x11 && bits == 4 && alin > 4) {
+        int porBloque = (alin - 4) * 2 + 1, bloques = (int)(ndat / alin), m = bloques * porBloque, o = 0, bl;
+        pcm = (short *)malloc(sizeof(short) * (m + 1));
+        for (bl = 0; pcm && bl < bloques; bl++) {
+            const unsigned char *p = dat + (long)bl * alin;
+            int pred = (short)le16(p), ind = p[2], j;
+            if (ind > 88) ind = 88;
+            pcm[o++] = (short)pred;
+            for (j = 4; j < alin; j++) {
+                int h;
+                for (h = 0; h < 2; h++) {
+                    int nib = h ? p[j] >> 4 : p[j] & 15, paso = IMA_PASO[ind], dif = paso >> 3;
+                    if (nib & 4) dif += paso;
+                    if (nib & 2) dif += paso >> 1;
+                    if (nib & 1) dif += paso >> 2;
+                    pred += (nib & 8) ? -dif : dif;
+                    if (pred > 32767) pred = 32767;
+                    if (pred < -32768) pred = -32768;
+                    ind += IMA_IND[nib];
+                    if (ind < 0) ind = 0;
+                    if (ind > 88) ind = 88;
+                    pcm[o++] = (short)pred;
+                }
+            }
+        }
+        *n = o;
+    }
+    free(b);
+    if (pcm && frec != FREC && *n > 1) {            /* a 22050 Hz */
+        int m = (int)((double)*n * FREC / frec), j;
+        short *r = (short *)malloc(sizeof(short) * (m + 1));
+        if (r) {
+            for (j = 0; j < m; j++) {
+                double x = (double)j * frec / FREC;
+                int a = (int)x;
+                double t = x - a;
+                r[j] = (short)(a + 1 < *n ? pcm[a] * (1 - t) + pcm[a + 1] * t : pcm[*n - 1]);
+            }
+            free(pcm); pcm = r; *n = m;
+        }
+    }
+    return pcm;
+}
+static int vozReproduce(int rival, int ev, int idx)
+{
+    char nombre[80];
+    int n;
+    short *pcm;
+    if (g_audioMal) return 0;
+    strcpy(nombre, "voces\\"); cat(nombre, RIVAL_ID[rival]); cat(nombre, "-"); cat(nombre, EV_NOMBRE[ev]);
+    cat(nombre, "-"); catInt(nombre, idx); cat(nombre, ".wav");
+    pcm = cargaWav(nombre, &n);
+    if (!pcm || n < 10) { free(pcm); return 0; }
+    g_cvoz.pcm = pcm; g_cvoz.n = n; g_cvoz.pos = 0; g_cvoz.propio = 1;
+    audioArranca();
+    return g_wo != NULL;
+}
+static void vozCorta(void)
+{
+    if (g_cvoz.pcm && g_cvoz.propio) free(g_cvoz.pcm);
+    g_cvoz.pcm = NULL; g_cvoz.n = g_cvoz.pos = 0;
+}
+#endif
+
+/* ======================= ficheros (junto al .exe) ======================= */
+
+#ifdef PREVIEW
+static char g_carpeta[400] = "";
+static FILE *abre(const char *nombre, const char *modo)
+{
+    char r[600]; strcpy(r, g_carpeta); strcat(r, nombre);
+    return fopen(r, modo);
+}
+static int leeArchivo(const char *nombre, char *buf, int max)
+{ FILE *f = abre(nombre, "rb"); int n; if (!f) return -1; n = (int)fread(buf, 1, max, f); fclose(f); return n; }
+static int escribeArchivo(const char *nombre, const char *buf, int n)
+{ FILE *f; if (!g_carpeta[0]) return 0; f = abre(nombre, "wb"); if (!f) return 0; fwrite(buf, 1, n, f); fclose(f); return 1; }
+static int fechaHoy(void) { return 20261217; }
+#else
+static void ruta(const char *nombre, WCHAR *r)
+{
+    WCHAR *barra;
+    GetModuleFileNameW(NULL, r, MAX_PATH);
+    barra = wcsrchr(r, L'\\');
+    if (barra) barra[1] = 0; else r[0] = 0;
+    u8a16(nombre, (int)strlen(nombre), r + wcslen(r), 120);
+}
+static int leeArchivoBin(const char *nombre, unsigned char **buf)
+{
+    WCHAR r[MAX_PATH + 130];
+    HANDLE f;
+    DWORD tam, n = 0;
+    *buf = NULL;
+    ruta(nombre, r);
+    f = CreateFileW(r, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) return -1;
+    tam = GetFileSize(f, NULL);
+    if (tam == 0xFFFFFFFF || tam > 32 * 1024 * 1024) { CloseHandle(f); return -1; }
+    *buf = (unsigned char *)malloc(tam + 1);
+    if (*buf && !ReadFile(f, *buf, tam, &n, NULL)) n = 0;
+    CloseHandle(f);
+    return (int)n;
+}
+static int leeArchivo(const char *nombre, char *buf, int max)
+{
+    unsigned char *b;
+    int n = leeArchivoBin(nombre, &b);
+    if (n > max) n = max;
+    if (n > 0) memcpy(buf, b, n);
+    free(b);
+    return n;
+}
+static int escribeArchivo(const char *nombre, const char *buf, int n)
+{
+    WCHAR r[MAX_PATH + 130];
+    HANDLE f;
+    DWORD hecho = 0;
+    ruta(nombre, r);
+    f = CreateFileW(r, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    WriteFile(f, buf, n, &hecho, NULL);
+    CloseHandle(f);
+    return (int)hecho == n;
+}
+static int fechaHoy(void)
+{
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    return st.wYear * 10000 + st.wMonth * 100 + st.wDay;
+}
+#endif
+
+/* ======================= pantalla ======================= */
+
+enum { B_VOZ = 1, B_SONIDO, B_RANKING, B_REGLAS, B_NUEVA, B_SALIR, B_CARTA = 20, B_OPC = 30,
+       B_OK = 50, B_SI, B_NO, B_BORRAR };
+typedef struct { int x, y, w, h, id; } BOTON;
+static BOTON g_bot[40];
+static int g_nbot = 0, g_botPulsado = 0;
+static void boton(int x, int y, int w, int h, int id)
+{ if (g_nbot < 40) { g_bot[g_nbot].x = x; g_bot[g_nbot].y = y; g_bot[g_nbot].w = w; g_bot[g_nbot].h = h; g_bot[g_nbot].id = id; g_nbot++; } }
+static int botonEn(int x, int y)
+{
+    int i;
+    for (i = g_nbot - 1; i >= 0; i--)
+        if (x >= g_bot[i].x && x < g_bot[i].x + g_bot[i].w && y >= g_bot[i].y && y < g_bot[i].y + g_bot[i].h) return g_bot[i].id;
+    return 0;
+}
+
+/* opciones tras ganar una baza: 0 cambiar el siete, 1 cantar (palo), 2 seguir */
+static int opciones(int *tipo, int *palo)
+{
+    int n = 0, i;
+    if (!E.pendingCante) return 0;
+    if (E.pendingSwap) { tipo[n] = 0; palo[n] = -1; n++; }
+    for (i = 0; i < E.npending; i++) { tipo[n] = 1; palo[n] = E.pendingPossible[i]; n++; }
+    tipo[n] = 2; palo[n] = -1; n++;
+    return n;
+}
+
+static unsigned short *g_fondo = NULL;
+static int g_fondoW = 0, g_fondoH = 0;
+static void pintaFondo(void)
+{
+    int y;
+    if (!g_px) return;
+    if (g_fondo && g_fondoW == g_W && g_fondoH == g_H) {
+        pix_ini();
+        for (y = 0; y < g_H; y++) memcpy(g_px + y * g_paso, g_fondo + y * g_W, g_W * 2);
+        pix_fin();
+        return;
+    }
+    for (y = 0; y < g_H; y += 4) {
+        int t = y * 255 / g_H;
+        d_rect(0, y, g_W, 4, mezcla(C_FONDO1, C_FONDO2, t > 255 ? 255 : t));
+    }
+    {   /* luz central sobre el tapete */
+        int i;
+        for (i = 0; i < 6; i++)
+            d_ellipse(S(CX - 260 + i * 30), S(70 + i * 12), S(520 - i * 60), S(330 - i * 24), mezcla(C_FONDO2, C_FONDO1, 70 + i * 22));
+    }
+    free(g_fondo);
+    g_fondo = (unsigned short *)malloc(sizeof(unsigned short) * g_W * g_H);
+    if (!g_fondo) return;
+    pix_ini();
+    for (y = 0; y < g_H; y++) memcpy(g_fondo + y * g_W, g_px + y * g_paso, g_W * 2);
+    pix_fin();
+    g_fondoW = g_W; g_fondoH = g_H;
+}
+
+/* ---- iconos dibujados por código ---- */
+static void ico_altavoz(int cx, int cy, int s, int mudo, COLORREF c)
+{
+    int px[6] = { cx - s, cx - s / 2, cx + s / 6, cx + s / 6, cx - s / 2, cx - s };
+    int py[6] = { cy - s / 3, cy - s / 3, cy - s, cy + s, cy + s / 3, cy + s / 3 };
+    d_poly(px, py, 6, c);
+    if (mudo) { d_line(cx + s / 2, cy - s / 2, cx + s + s / 3, cy + s / 2, S(2), C_ROJO); d_line(cx + s / 2, cy + s / 2, cx + s + s / 3, cy - s / 2, S(2), C_ROJO); }
+    else { d_arco(cx + s / 4, cy, s / 2, s / 2, -0.9, 0.9, S(2), c); d_arco(cx + s / 4, cy, s, s, -0.9, 0.9, S(2), c); }
+}
+static void ico_bocadillo(int cx, int cy, int s, int off, COLORREF c, COLORREF fondo)
+{
+    int px[3] = { cx - s / 2, cx - s / 2, cx }, py[3] = { cy + s / 2, cy + s + s / 4, cy + s / 2 };
+    d_rrect(cx - s, cy - s * 3 / 4, 2 * s, s * 3 / 2, s / 3, c);
+    d_poly(px, py, 3, c);
+    if (!off) { int i; for (i = -1; i <= 1; i++) d_ellipse(cx + i * s * 2 / 3 - S(2), cy - S(2), S(5), S(5), fondo); }
+    else d_line(cx - s - S(2), cy - s, cx + s + S(2), cy + s, S(3), C_ROJO);
+}
+static void ico_trofeo(int cx, int cy, int s, COLORREF c)
+{
+    int px[4] = { cx - s, cx + s, cx + s * 2 / 3, cx - s * 2 / 3 }, py[4] = { cy - s, cy - s, cy + s / 6, cy + s / 6 };
+    d_poly(px, py, 4, c);
+    d_ring(cx - s, cy - s / 2, s / 2, S(2), c); d_ring(cx + s, cy - s / 2, s / 2, S(2), c);
+    d_rect(cx - s / 6, cy + s / 6, s / 3 + 1, s / 2, c);
+    d_rrect(cx - s / 2, cy + s * 2 / 3, s + 1, s / 3 + 1, S(2), c);
+}
+static void ico_nueva(int cx, int cy, int r, COLORREF c)
+{
+    int px[3], py[3];
+    d_arco(cx, cy, r, r, -2.6, 2.0, S(3), c);
+    px[0] = cx + (int)(cos(2.0) * r) - S(5); py[0] = cy + (int)(sin(2.0) * r) - S(1);
+    px[1] = cx + (int)(cos(2.0) * r) + S(5); py[1] = cy + (int)(sin(2.0) * r) - S(5);
+    px[2] = cx + (int)(cos(2.0) * r) + S(2); py[2] = cy + (int)(sin(2.0) * r) + S(5);
+    d_poly(px, py, 3, c);
+}
+static void ico_x(int cx, int cy, int s, int t, COLORREF c) { d_line(cx - s, cy - s, cx + s, cy + s, t, c); d_line(cx - s, cy + s, cx + s, cy - s, t, c); }
+static void ico_pluma(int cx, int cy, int s, COLORREF c)
+{
+    int px[4] = { cx + s, cx + s / 3, cx - s, cx - s / 4 }, py[4] = { cy - s, cy + s / 4, cy + s, cy - s / 4 };
+    d_poly(px, py, 4, c);
+    d_line(cx - s, cy + s, cx + s * 2 / 3, cy - s * 2 / 3, S(2), C_FONDO2);
+}
+static void ico_vueltas(int cx, int cy, int r, COLORREF c)
+{
+    int px[3], py[3];
+    d_arco(cx, cy, r, r, PI + 0.4, 2 * PI - 0.2, S(4), c); d_arco(cx, cy, r, r, 0.4, PI - 0.2, S(4), c);
+    px[0] = cx + r - S(7); px[1] = cx + r + S(7); px[2] = cx + r; py[0] = py[1] = cy - S(2); py[2] = cy + S(8);
+    d_poly(px, py, 3, c);
+    px[0] = cx - r - S(7); px[1] = cx - r + S(7); px[2] = cx - r; py[0] = py[1] = cy + S(2); py[2] = cy - S(8);
+    d_poly(px, py, 3, c);
+}
+static void ico_nota(int x, int y, int s, COLORREF c)
+{
+    d_ellipse(x - s / 2, y - s / 3, s, s * 2 / 3 + 1, c);
+    d_line(x + s / 2 - S(1), y, x + s / 2 - S(1), y - s * 2, S(2), c);
+    d_line(x + s / 2 - S(1), y - s * 2, x + s + S(2), y - s * 3 / 2, S(2), c);
+}
+static void ico_estrella(int cx, int cy, int r, int puntas, COLORREF c)
+{
+    int px[24], py[24], i;
+    for (i = 0; i < puntas * 2 && i < 24; i++) {
+        double a = -PI / 2 + i * PI / puntas, rr = (i & 1) ? r * 0.45 : r;
+        px[i] = cx + (int)(cos(a) * rr); py[i] = cy + (int)(sin(a) * rr);
+    }
+    d_poly(px, py, puntas * 2, c);
+}
+/* cara para el emoticono del rival */
+static void cara(int cx, int cy, int r, int boca /*0 sonrisa 1 risa 2 o 3 recta 4 triste*/, int ojos /*0 normal 1 cerrados 2 grandes*/,
+                 int cejas /*0 no 1 enfado 2 una alzada*/, COLORREF piel)
+{
+    int e = r / 3, ox = cx - r / 3, ox2 = cx + r / 3, oy = cy - r / 5;
+    COLORREF tinta = RGB(60, 40, 20);
+    d_ellipse(cx - r, cy - r, 2 * r, 2 * r, piel);
+    if (ojos == 1) { d_arco(ox, oy + S(2), e / 2 + 1, e / 2 + 1, PI + 0.3, 2 * PI - 0.3, S(2), tinta); d_arco(ox2, oy + S(2), e / 2 + 1, e / 2 + 1, PI + 0.3, 2 * PI - 0.3, S(2), tinta); }
+    else { int t = ojos == 2 ? e / 2 + S(2) : e / 2; d_ellipse(ox - t / 2, oy - t, t, t * 2, tinta); d_ellipse(ox2 - t / 2, oy - t, t, t * 2, tinta); }
+    if (cejas == 1) { d_line(ox - e, oy - e - S(2), ox + e / 2, oy - e / 2 - S(1), S(2), tinta); d_line(ox2 + e, oy - e - S(2), ox2 - e / 2, oy - e / 2 - S(1), S(2), tinta); }
+    if (cejas == 2) d_line(ox2 - e / 2, oy - e - S(3), ox2 + e, oy - e - S(5), S(2), tinta);
+    switch (boca) {
+    case 0: d_arco(cx, cy + r / 8, r / 2, r / 3, 0.3, PI - 0.3, S(2), tinta); break;
+    case 1: { int px[3] = { cx - r / 2, cx + r / 2, cx }, py[3] = { cy + r / 5, cy + r / 5, cy + r * 3 / 5 };
+              d_poly(px, py, 3, tinta); break; }
+    case 2: d_ellipse(cx - r / 6, cy + r / 4, r / 3, r / 3 + S(2), tinta); break;
+    case 3: d_line(cx - r / 3, cy + r / 2 - S(2), cx + r / 3, cy + r / 2 - S(2), S(2), tinta); break;
+    case 4: d_arco(cx, cy + r * 3 / 4, r / 2, r / 3, PI + 0.4, 2 * PI - 0.4, S(2), tinta); break;
+    }
+}
+static void emoticono(int g, int cx, int cy, int r)
+{
+    COLORREF piel = RGB(250, 205, 80);
+    d_ellipse(cx - r - S(3), cy - r - S(3), 2 * r + S(6), 2 * r + S(6), C_FONDO2);
+    switch (g) {
+    case G_HELLO: case G_WIN: cara(cx, cy, r, 0, g == G_WIN, 0, piel); break;
+    case G_CHEER: cara(cx, cy, r, 1, 1, 0, piel); break;
+    case G_CUT: ico_estrella(cx, cy, r + S(2), 8, RGB(255, 150, 40)); ico_estrella(cx, cy, r / 2, 8, RGB(255, 230, 90)); break;
+    case G_CHAMP: d_ellipse(cx - r, cy - r, 2 * r, 2 * r, C_PANEL); ico_trofeo(cx, cy - S(2), r * 2 / 3, C_ORO); break;
+    case G_SLY: cara(cx, cy, r, 0, 1, 2, piel); break;
+    case G_TWENTY: case G_FORTY:
+        d_ellipse(cx - r, cy - r, 2 * r, 2 * r, C_PANEL);
+        ico_nota(cx - r / 3, cy + r / 3, r / 2, C_ORO);
+        if (g == G_FORTY) { ico_nota(cx + r / 3, cy + r / 4, r / 2, C_ORO); ico_estrella(cx + r * 2 / 3, cy - r * 2 / 3, r / 3, 4, C_CREMA); }
+        break;
+    case G_OUCH: cara(cx, cy, r, 2, 2, 0, RGB(200, 220, 250)); break;
+    case G_ANGRY: cara(cx, cy, r, 3, 0, 1, RGB(240, 110, 80)); break;
+    case G_LOSE: cara(cx, cy, r, 4, 0, 0, piel); d_ellipse(cx + r * 2 / 3, cy - r, r / 3, r / 2, RGB(120, 190, 250)); break;
+    case G_MEH: cara(cx, cy, r, 3, 1, 0, piel); break;
+    case G_SKEPTIC: case G_THINK:
+        cara(cx, cy, r, 3, 0, 2, piel);
+        if (g == G_THINK) d_text(cx + r / 2, cy - r - S(10), S(20), S(20), "?", S(18), 1, C_CREMA, 1);
+        break;
+    case G_HURRY:
+        d_ellipse(cx - r, cy - r, 2 * r, 2 * r, C_CREMA); d_ring(cx, cy, r - S(2), S(2), C_ROJO);
+        d_line(cx, cy, cx, cy - r * 2 / 3, S(2), C_TINTA); d_line(cx, cy, cx + r / 2, cy, S(2), C_TINTA);
+        break;
+    case G_COOL: cara(cx, cy, r, 0, 0, 0, piel);
+        d_rrect(cx - r * 3 / 4, cy - r / 2, r * 3 / 4, r / 2, S(3), C_NEGRO); d_rrect(cx + S(1), cy - r / 2, r * 3 / 4, r / 2, S(3), C_NEGRO);
+        break;
+    }
+}
+
+static int hablando(void) { return g_hablaVoz || (long)(g_hablaHasta - ahora()) > 0; }
+
+/* carta en la mano, en la mesa, volando... */
+static void pintaCarta(int c, int x, int y, int oscuro)
+{
+    if (g_img[c].p) { d_img(&g_img[c], x, y, oscuro); return; }
+    /* sin graficos.bin: carta sencilla */
+    d_marco(x, y, CW, CH, S(6), S(2), PALO_COLOR[PALO(c)], C_PAPEL);
+    d_text(x, y + S(8), CW, S(30), RANGO_NOMBRE[IDX(c)], S(14), 1, PALO_COLOR[PALO(c)], 1);
+    d_text(x, y + S(40), CW, S(30), PALO_NOMBRE[PALO(c)], S(13), 0, PALO_COLOR[PALO(c)], 1);
+}
+static void pintaDorso(const IMG *m, int x, int y, int w, int h)
+{
+    if (m->p) d_img(m, x, y, 256);
+    else d_marco(x, y, w, h, S(4), S(2), C_ORO2, C_DORSO);
+}
+static int volando(int c)
+{
+    int i;
+    for (i = 0; i < 4; i++) if (g_vuelo[i].activo && !g_vuelo[i].recoger && g_vuelo[i].carta == c && (long)(ahora() - g_vuelo[i].t0) < g_vuelo[i].dur) return 1;
+    return 0;
+}
+
+static void boton_pinta(int x, int y, int w, int h, int id, const char *t, int principal)
+{
+    COLORREF f = principal ? C_ORO : C_PANEL, tx = principal ? C_TINTA : C_CREMA;
+    if (g_botPulsado == id) f = principal ? C_ORO2 : C_PULSADO;
+    d_rrect(x, y, w, h, S(10), principal ? C_ORO2 : C_BORDE);
+    d_rrect(x + S(1), y + S(1), w - S(2), h - S(2), S(9), f);
+    d_text(x + S(6), y, w - S(12), h, t, S(15), 1, tx, 1);
+    boton(x, y, w, h, id);
+}
+
+static void pintaBarra(void)
+{
+    int bx = S(800 - 6 - 6 * 44 - 5 * 6), by = S(4), bw = S(44), bh = S(40), i;
+    char t[80];
+    /* marca */
+    d_rrect(S(10), S(5), S(38), S(38), S(10), C_ORO2);
+    d_rrect(S(11), S(6), S(36), S(36), S(9), C_PANEL);
+    d_ring(S(29), S(24), S(13), S(1) > 0 ? S(1) : 1, C_ORO2);
+    d_text(S(10), S(5), S(38), S(38), "G", S(20), 1, C_ORO, 1);
+    d_text(S(56), S(3), S(170), S(28), "Guiñote", S(23), 1, C_CREMA, 0);
+    d_text(S(57), S(30), S(170), S(14), "DE SOBREMESA", S(9), 1, C_ORO, 0);
+    /* baza y fase */
+    if (g_hayPartida) {
+        int quedan = E.nmazo + (E.triunfo >= 0);
+        t[0] = 0;
+        if (E.vueltas) { if (E.hand > 2) { cat(t, "Vueltas "); catInt(t, E.hand - 1); } else cat(t, "De vueltas"); cat(t, " · "); }
+        cat(t, "Baza "); catInt(t, E.trick > 20 ? 20 : E.trick); cat(t, " / 20");
+        d_text(S(232), S(4), bx - S(240), S(22), t, S(16), 1, C_ORO, 1);
+        d_text(S(232), S(25), bx - S(240), S(18), quedan ? "A 101 · fase libre, cualquier palo" : "Arrastre · asiste, monta o falla si puedes",
+               S(12), 0, quedan ? C_SUAVE : C_ORO, 1);
+    }
+    for (i = 0; i < 6; i++) {
+        int id = B_VOZ + i, x = bx + i * S(50), cx = x + bw / 2, cy = by + bh / 2;
+        d_rrect(x, by, bw, bh, S(10), C_BORDE);
+        d_rrect(x + S(1), by + S(1), bw - S(2), bh - S(2), S(9), g_botPulsado == id ? C_PULSADO : id == B_SALIR ? RGB(90, 34, 34) : C_PANEL);
+        switch (id) {
+        case B_VOZ: ico_bocadillo(cx, cy - S(2), S(10), g_sinVoces, g_sinVoces ? C_GRIS : C_ORO, C_PANEL); break;
+        case B_SONIDO: ico_altavoz(cx - S(3), cy, S(9), g_mudo, g_mudo ? C_GRIS : C_ORO); break;
+        case B_RANKING: ico_trofeo(cx, cy - S(3), S(9), C_ORO); break;
+        case B_REGLAS: d_text(x, by, bw, bh, "?", S(22), 1, C_ORO, 1); break;
+        case B_NUEVA: ico_nueva(cx, cy, S(10), C_ORO); break;
+        case B_SALIR: ico_x(cx, cy, S(8), S(3), RGB(255, 200, 190)); break;
+        }
+        boton(x, by, bw, bh, id);
+    }
+}
+
+static void pintaRival(void)
+{
+    DWORD t = ahora();
+    long dt = (long)(t - g_gestoT);
+    int ox = 0, oy = 0, x = S(14), y = S(62), r = E.rival, nombreW;
+    double f;
+    d_rrect(S(8), S(54), S(220), S(118), S(14), C_BORDE);
+    d_rrect(S(9), S(55), S(218), S(116), S(13), C_PANEL);
+    /* gesto: salto o temblor */
+    if (dt >= 0 && dt < 800) {
+        f = 1 - dt / 800.0;
+        switch (g_gesto) {
+        case G_CHEER: case G_CHAMP: case G_TWENTY: case G_FORTY: case G_HELLO: case G_COOL: case G_WIN:
+            oy = -(int)(fabs(sin(dt / 800.0 * PI * (g_gesto == G_WIN || g_gesto == G_HELLO ? 1 : 3))) * S(g_gestoGrande ? 10 : 6)); break;
+        case G_OUCH: case G_ANGRY: case G_CUT: case G_HURRY:
+            ox = (int)(sin(dt / 25.0) * S(g_gestoGrande ? 6 : 4) * f); break;
+        case G_LOSE: case G_MEH: oy = (int)(sin(dt / 800.0 * PI) * S(5)); break;
+        }
+    }
+    if (g_img[IMG_RETRATO + r].p) d_img(&g_img[IMG_RETRATO + r], x + ox, y + oy, 256);
+    else { d_rrect(x + ox, y + oy, S(100), S(100), S(14), C_DORSO); d_text(x + ox, y + oy, S(100), S(100), RIVAL_INICIAL[r], S(48), 1, C_CREMA, 1); }
+    if (hablando()) d_rrect(x - S(2), y + S(100) + S(2), S(104), S(3), S(1), C_ORO);
+    /* emoticono */
+    if ((long)(t - g_emoteT) >= 0 && t - g_emoteT < 2400 && g_gesto != G_NADA) emoticono(g_gesto, x + S(92) + ox, y + S(8) + oy, S(14));
+    /* nombre, barras de habla, papel */
+    d_text(S(124), S(60), S(98), S(26), RIVAL_NOMBRE[r], S(20), 1, C_CREMA, 0);
+    nombreW = d_medir(RIVAL_NOMBRE[r], S(20), 1);
+    if (hablando()) {
+        int i;
+        for (i = 0; i < 3; i++) {
+            int h = S(4) + (int)(fabs(sin(t / 110.0 + i * 1.3)) * S(12));
+            d_rect(S(130) + nombreW + i * S(6), S(73) - h / 2, S(3), h, C_ORO);
+        }
+    }
+    d_parrafo(S(124), S(87), S(98), S(16), RIVAL_PAPEL[r], S(12), 0, C_ORO, 0, 3, 1);
+    {
+        char c[30];
+        c[0] = 0; catInt(c, E.n[EL]); cat(c, E.n[EL] == 1 ? " carta" : " cartas");
+        d_text(S(124), S(140), S(98), S(20), c, S(12), 0, C_GRIS, 0);
+    }
+    /* bocadillo con la frase */
+    {
+        int bx = S(8), by = S(184), bw = S(220), bh = S(136);
+        int px[3] = { S(40), S(58), S(52) }, py[3] = { by + S(1), by + S(1), by - S(10) };
+        int pop = (long)(t - g_lineaT) >= 0 && t - g_lineaT < 450;
+        int nl;
+        d_rrect(bx, by, bw, bh, S(12), pop ? C_ORO : C_ORO2);
+        d_poly(px, py, 3, pop ? C_ORO : C_ORO2);
+        d_rrect(bx + S(2), by + S(2), bw - S(4), bh - S(4), S(10), C_PAPEL);
+        px[0] += S(3); px[1] -= S(3); py[0] = py[1] = by + S(3); py[2] = by - S(6);
+        d_poly(px, py, 3, C_PAPEL);
+        nl = d_parrafo(bx + S(12), 0, bw - S(24), S(19), lineaRival(), S(15), 0, C_TINTA, 0, 6, 0);
+        d_parrafo(bx + S(12), by + (bh - nl * S(19)) / 2, bw - S(24), S(19), lineaRival(), S(15), 0, C_TINTA, 0, 6, 1);
+    }
+}
+
+static void pintaMarcador(void)
+{
+    int i, y0 = S(328);
+    DWORD t = ahora();
+    d_rrect(S(8), y0, S(220), S(146), S(14), C_BORDE);
+    d_rrect(S(9), y0 + S(1), S(218), S(144), S(13), C_PANEL);
+    for (i = 0; i < 2; i++) {
+        int who = i == 0 ? EL : YO, y = y0 + S(8) + i * S(70), sc = E.scores[who], k, barra;
+        char tal[60], n[12];
+        COLORREF ct = sc >= BUENAS ? C_BUENAS : C_SUAVE;
+        d_text(S(20), y, S(110), S(20), who == EL ? RIVAL_NOMBRE[E.rival] : "Tú", S(14), 1, C_SUAVE, 0);
+        n[0] = 0; catInt(n, sc);
+        d_text(S(120), y - S(2), S(96), S(34), n, S(30), 1, C_CREMA, 2);
+        if (sc >= META) strcpy(tal, "¡101!");
+        else { strcpy(tal, sc >= BUENAS ? "buenas · faltan " : "malas · faltan "); catInt(tal, META - sc); }
+        d_text(S(20), y + S(22), S(140), S(16), tal, S(12), sc >= BUENAS, ct, 0);
+        barra = S(196) * (sc > META ? META : sc) / META;
+        d_rrect(S(20), y + S(44), S(196), S(7), S(3), C_PANEL2);
+        if (barra > 0) d_rrect(S(20), y + S(44), barra, S(7), S(3), sc >= BUENAS ? C_BUENAS : C_ORO2);
+        d_rect(S(20) + S(196) * BUENAS / META, y + S(42), S(2), S(11), C_GRIS);
+        for (k = 0; k < 6; k++) {
+            long dt = (long)(t - g_chips[k].t);
+            if (g_chips[k].pts && g_chips[k].who == who && dt >= 0 && dt < 1400) {
+                char c[12];
+                c[0] = '+'; c[1] = 0; catInt(c, g_chips[k].pts);
+                d_rrect(S(84), y - (int)(dt * S(16) / 1400) - S(2), S(46), S(22), S(10), C_ORO);
+                d_text(S(84), y - (int)(dt * S(16) / 1400) - S(2), S(46), S(22), c, S(14), 1, C_TINTA, 1);
+            }
+        }
+    }
+}
+
+static void pintaMesa(void)
+{
+    int i, x, y, n = E.n[EL], quedan = E.nmazo + (E.triunfo >= 0);
+    char t[60];
+    /* mano del rival (bocabajo) */
+    for (i = 0; i < n; i++) { posManoEl(i, n, &x, &y); pintaDorso(&g_dorsoPeq, x, y, S(36), S(55)); }
+    /* huecos de la mesa */
+    for (i = 0; i < 2; i++) {
+        int who = i == 0 ? EL : YO, k, hay = -1;
+        posHueco(who, &x, &y);
+        d_rrect(x - S(2), y - S(2), CW + S(4), CH + S(4), S(9), RGB(46, 74, 60));
+        d_rrect(x, y, CW, CH, S(7), RGB(30, 52, 43));
+        d_text(x, y, CW, CH, who == EL ? RIVAL_NOMBRE[E.rival] : "Tú", S(13), 0, RGB(90, 120, 104), 1);
+        for (k = 0; k < E.nmesa; k++) if (E.mesaQuien[k] == who) hay = E.mesa[k];
+        if (hay >= 0 && !volando(hay)) pintaCarta(hay, x, y, 256);
+        d_text(x - S(10), y + CH + S(4), CW + S(20), S(18), who == EL ? RIVAL_NOMBRE[E.rival] : "Tú", S(12), 1, C_SUAVE, 1);
+    }
+    /* mazo y muestra */
+    x = S(CX - 78); y = S(Y_MESA);
+    if (E.triunfo >= 0) pintaCarta(E.triunfo, S(CX - 10), y, 256);
+    else d_rrect(S(CX - 10), y, CW, CH, S(7), RGB(30, 52, 43));
+    if (E.nmazo) {
+        int capas = E.nmazo > 20 ? 3 : E.nmazo > 8 ? 2 : 1, yy = y + (CH - S(92)) / 2;
+        for (i = capas - 1; i >= 0; i--) pintaDorso(&g_dorsoMazo, x - i * S(3), yy + i * S(3), S(60), S(92));
+        t[0] = 0; catInt(t, quedan);
+        d_ellipse(x + S(14), yy + S(30), S(32), S(32), C_FONDO2);
+        d_ring(x + S(30), yy + S(46), S(16), S(2), C_ORO);
+        d_text(x + S(14), yy + S(30), S(32), S(32), t, S(15), 1, C_CREMA, 1);
+    }
+    strcpy(t, "Triunfo: "); cat(t, PALO_NOMBRE[E.paloTriunfo]);
+    d_text(S(CX - 110), y + CH + S(4), S(220), S(18), t, S(13), 1, C_ORO, 1);
+}
+
+static void pintaMensaje(void)
+{
+    int y = S(280), w = S(540), x = S(CX - 270);
+    if (g_msgCante) {
+        d_rrect(x + S(60), y - S(2), w - S(120), S(44), S(12), C_ORO2);
+        d_rrect(x + S(61), y - S(1), w - S(122), S(42), S(11), RGB(84, 64, 30));
+    }
+    d_text(x, y, w, S(24), g_msg1, S(20), 1, C_ORO, 1);
+    d_text(x, y + S(23), w, S(16), g_msg2, S(12), 0, C_SUAVE, 1);
+}
+
+static void pintaMano(void)
+{
+    int orden[8], n = manoOrdenada(orden), legal[8], nl = 0, i, pares = eligibleCantes(YO);
+    int miTurno = E.turno == YO && !E.busy && !E.ended && !E.pendingCante && g_ov == OV_NADA;
+    if (miTurno) nl = legalCards(YO, legal);
+    for (i = 0; i < n; i++) {
+        int c = orden[i], x, y, esLegal = miTurno && tiene(legal, nl, c), osc;
+        posManoYo(i, n, &x, &y);
+        if (esLegal && g_botPulsado == B_CARTA + i) y -= S(10);
+        else if (esLegal && nl < n) y -= S(5);          /* en arrastre, las que se pueden jugar, un poco arriba */
+        osc = esLegal ? 256 : miTurno ? 170 : 215;
+        if (PALO(c) == E.paloTriunfo) d_rrect(x + S(4), y + CH - S(4), CW - S(8), S(9), S(4), C_ORO);
+        if ((IDX(c) == I_REY || IDX(c) == I_SOTA) && (pares & (1 << PALO(c)))) d_rrect(x - S(3), y - S(3), CW + S(6), CH + S(6), S(9), RGB(255, 224, 138));
+        pintaCarta(c, x, y, osc);
+        if ((IDX(c) == I_REY || IDX(c) == I_SOTA) && (pares & (1 << PALO(c)))) {
+            char p[6]; p[0] = 0; catInt(p, cantePoints(PALO(c)));
+            d_ellipse(x + CW - S(20), y - S(8), S(28), S(28), RGB(255, 224, 138));
+            d_text(x + CW - S(20), y - S(8), S(28), S(28), p, S(13), 1, C_TINTA, 1);
+        }
+        boton(x, y, CW, CH + S(10), B_CARTA + i);
+    }
+    {
+        char t[120];
+        t[0] = 0;
+        cat(t, "Tu mano · "); catInt(t, n); cat(t, n == 1 ? " carta" : " cartas");
+        d_text(S(244), S(464), S(200), S(16), t, S(11), 0, C_GRIS, 0);
+        if (E.lastTrickWinner >= 0) {
+            strcpy(t, "Última baza: "); cat(t, E.lastTrickWinner == YO ? "tú" : RIVAL_NOMBRE[E.rival]);
+            cat(t, " · "); catInt(t, E.lastTrickPoints); cat(t, " tantos");
+            d_text(S(450), S(464), S(340), S(16), t, S(11), 0, C_GRIS, 2);
+        }
+    }
+}
+
+static void pintaOpciones(void)
+{
+    int tipo[8], palo[8], n = opciones(tipo, palo), i, w = S(310), h = S(44), gap = S(8), y0, x = S(CX) - w / 2;
+    if (!n) return;
+    y0 = S(Y_MESA) + (CH + S(20) - (n * h + (n - 1) * gap)) / 2 - S(8);
+    d_velo(x - S(14), y0 - S(14), w + S(28), n * h + (n - 1) * gap + S(28), C_NEGRO, 150);
+    for (i = 0; i < n; i++) {
+        char t[80];
+        if (tipo[i] == 0) { strcpy(t, "Cambiar el 7 por "); cat(t, RANGO_MINUS[IDX(E.triunfo)]); }
+        else if (tipo[i] == 1) {
+            strcpy(t, "Cantar "); catInt(t, cantePoints(palo[i]));
+            if (cantePoints(palo[i]) == 20) { cat(t, " en "); cat(t, PALO_NOMBRE[palo[i]]); }
+        } else strcpy(t, tipo[0] == 0 && n == 2 ? "No, seguir" : "Seguir");
+        boton_pinta(x, y0 + i * (h + gap), w, h, B_OPC + i, t, tipo[i] != 2);
+    }
+}
+
+static void pintaVuelos(void)
+{
+    int i;
+    DWORD t = ahora();
+    for (i = 0; i < 4; i++) {
+        VUELO *v = &g_vuelo[i];
+        long dt;
+        double f;
+        if (!v->activo) continue;
+        dt = (long)(t - v->t0);
+        if (dt >= v->dur) { v->activo = 0; continue; }
+        if (dt < 0) dt = 0;
+        f = (double)dt / v->dur;
+        f = 1 - (1 - f) * (1 - f);                       /* frena al llegar */
+        if (v->recoger) {
+            int w = CW * (int)(100 - f * 45) / 100, h = CH * (int)(100 - f * 45) / 100;
+            (void)w; (void)h;
+            pintaCarta(v->carta, v->x0 + (int)((v->x1 - v->x0) * f), v->y0 + (int)((v->y1 - v->y0) * f), 256 - (int)(f * 90));
+        } else pintaCarta(v->carta, v->x0 + (int)((v->x1 - v->x0) * f), v->y0 + (int)((v->y1 - v->y0) * f), 256);
+    }
+}
+
+static void pintaToast(void)
+{
+    int w, nl, x, h;
+    if (!g_toast[0] || (long)(ahora() - g_toastT) < 0 || ahora() - g_toastT > g_toastDur) return;
+    w = d_medir(g_toast, S(14), 1) + S(28);
+    if (w > S(520)) w = S(520);
+    nl = d_parrafo(0, 0, w - S(28), S(18), g_toast, S(14), 1, C_TINTA, 1, 3, 0);
+    h = nl * S(18) + S(18);
+    x = S(CX) - w / 2;
+    d_rrect(x - S(1), S(56) - S(1), w + S(2), h + S(2), S(9), C_ORO2);
+    d_rrect(x, S(56), w, h, S(8), C_PAPEL);
+    d_parrafo(x + S(14), S(56) + S(9), w - S(28), S(18), g_toast, S(14), 1, C_TINTA, 1, 3, 1);
+}
+
+/* ---- ventanas ---- */
+static void panel(int x, int y, int w, int h)
+{
+    d_rrect(x - S(2), y - S(2), w + S(4), h + S(4), S(18), C_ORO2);
+    d_rrect(x, y, w, h, S(16), C_PANEL);
+}
+static void pintaFx(void)
+{
+    long dt = (long)(ahora() - g_fxT);
+    int i;
+    if (!g_fx || dt < 0 || dt > 6000) return;
+    for (i = 0; i < 46; i++) {
+        unsigned s = (unsigned)(i * 2654435761u);
+        int x = (int)(s % (unsigned)g_W), vel = 90 + (int)((s >> 8) % 120), retraso = (int)((s >> 16) % 1800);
+        int y = (int)((dt - retraso) * S(vel) / 1000) - S(30);
+        if (dt < retraso || y > g_H) continue;
+        x += (int)(sin((dt + i * 300) / 300.0) * S(12));
+        if (g_fx == 1) {
+            if (i % 3 == 0) { d_ellipse(x, y, S(18), S(18), RGB(217, 166, 46)); d_ring(x + S(9), y + S(9), S(5), S(2), RGB(255, 240, 168)); }
+            else {
+                static const COLORREF conf[5] = { RGB(240, 199, 122), RGB(214, 84, 70), RGB(143, 227, 154), RGB(110, 170, 230), RGB(252, 241, 218) };
+                d_rect(x, y, S(7), S(12), conf[i % 5]);
+            }
+        } else d_rect(x, y, S(2), S(16), RGB(150, 165, 160));
+    }
+}
+static void pintaResultado(void)
+{
+    int w = S(470), h = S(330), x = (g_W - w) / 2, y = (g_H - h) / 2 + S(4), nl;
+    char t[200];
+    pintaFx();
+    panel(x, y, w, h);
+    if (g_resIcono == IC_TROFEO) ico_trofeo(x + w / 2, y + S(34), S(18), C_ORO);
+    else if (g_resIcono == IC_PLUMA) ico_pluma(x + w / 2, y + S(32), S(16), C_SUAVE);
+    else ico_vueltas(x + w / 2, y + S(32), S(16), C_ORO);
+    d_text(x + S(10), y + S(58), w - S(20), S(34), g_resTitulo, S(26), 1, C_ORO, 1);
+    strcpy(t, "Tú "); catInt(t, g_resFinal[YO]); cat(t, "  —  "); catInt(t, g_resFinal[EL]); cat(t, " "); cat(t, RIVAL_NOMBRE[E.rival]);
+    d_text(x + S(10), y + S(94), w - S(20), S(28), t, S(20), 1, C_CREMA, 1);
+    nl = d_parrafo(x + S(24), y + S(128), w - S(48), S(18), g_resTexto, S(14), 0, C_SUAVE, 1, 5, 1);
+    (void)nl;
+    d_parrafo(x + S(24), y + S(222), w - S(48), S(16), g_resRecord, S(12), 1, C_ORO, 1, 2, 1);
+    boton_pinta(x + (w - S(240)) / 2, y + h - S(62), S(240), S(46), B_OK, g_resBoton, 1);
+}
+static void pintaReglas(void)
+{
+    static const char *tit[7] = { "Partida a 101", "De vueltas", "Gana bazas", "Suma tantos", "Canta", "Cambia el siete", "El arrastre" };
+    static const char *txt[7] = {
+        "Los primeros 50 tantos son malas; desde 51 estás en buenas. Si al acabar la mano alguien llega a 101, gana quien más tenga (en empate, quien hizo la última baza).",
+        "Si nadie llega a 101, se juega otra mano conservando los tantos. De vueltas, el primero que alcance 101 se va y gana en ese momento.",
+        "El triunfo vence a los demás palos. Si no hay triunfo, manda el palo de salida. Quien gana abre la siguiente baza.",
+        "As 11 · Tres 10 · Rey 4 · Sota 3 · Caballo 2. Cada mano reparte 120 tantos y la última baza vale 10 más: las diez de últimas.",
+        "Si ganas una baza y tienes Rey y Sota del mismo palo, cantas: 40 en triunfo y 20 en otro palo, una vez por palo. Vale también si la pareja se completa con la carta que robas. Con la baza en contra no se canta.",
+        "Si ganas una baza con cartas en el mazo y tienes el 7 de triunfo, puedes cambiarlo por la carta de triunfo que está a la vista (antes de robar).",
+        "Al agotarse el mazo, juega del palo de salida y supera la carta si puedes. Si no tienes ese palo, juega un triunfo si lo tienes." };
+    int x = S(10), y = S(8), w = g_W - S(20), h = g_H - S(16), i, cw = (w - S(36)) / 2, chh = S(92);
+    panel(x, y, w, h);
+    d_text(x + S(18), y + S(6), w - S(80), S(34), "Cómo se juega", S(22), 1, C_ORO, 0);
+    d_ellipse(x + w - S(46), y + S(6), S(36), S(36), C_PANEL2);
+    ico_x(x + w - S(28), y + S(24), S(7), S(3), C_SUAVE);
+    boton(x + w - S(54), y, S(54), S(48), B_OK);
+    for (i = 0; i < 7; i++) {
+        int bx = x + S(12) + (i % 2) * (cw + S(12)), by = y + S(44) + (i / 2) * (chh + S(6));
+        d_rrect(bx, by, cw, chh, S(10), C_PANEL2);
+        d_text(bx + S(10), by + S(4), cw - S(20), S(20), tit[i], S(14), 1, C_ORO, 0);
+        d_parrafo(bx + S(10), by + S(24), cw - S(20), S(16), txt[i], S(12), 0, C_CREMA, 0, 4, 1);
+    }
+    {
+        int bx = x + S(12) + (cw + S(12)), by = y + S(44) + 3 * (chh + S(6));
+        boton_pinta(bx + (cw - S(260)) / 2, by + (chh - S(46)) / 2, S(260), S(46), B_OK, "Entendido, a jugar", 1);
+    }
+}
+static void pintaRanking(void)
+{
+    int x = S(10), y = S(8), w = g_W - S(20), h = g_H - S(16), i, jugadas = g_rank.wins + g_rank.losses, orden[NRIVALES];
+    static const char *mes[12] = { "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic" };
+    char t[120];
+    panel(x, y, w, h);
+    d_text(x + S(18), y + S(6), w - S(80), S(34), "Tu ranking", S(22), 1, C_ORO, 0);
+    d_ellipse(x + w - S(46), y + S(6), S(36), S(36), C_PANEL2);
+    ico_x(x + w - S(28), y + S(24), S(7), S(3), C_SUAVE);
+    boton(x + w - S(54), y, S(54), S(48), B_OK);
+    for (i = 0; i < 4; i++) {
+        int bx = x + S(16) + i * S(94), by = y + S(46);
+        COLORREF c = i == 0 ? C_BUENAS : i == 1 ? RGB(240, 140, 120) : C_ORO;
+        t[0] = 0;
+        if (i == 0) catInt(t, g_rank.wins);
+        else if (i == 1) catInt(t, g_rank.losses);
+        else if (i == 2) { catInt(t, jugadas ? (g_rank.wins * 100 + jugadas / 2) / jugadas : 0); cat(t, "%"); }
+        else catInt(t, g_rank.best);
+        d_rrect(bx, by, S(86), S(62), S(10), C_PANEL2);
+        d_text(bx, by + S(4), S(86), S(32), t, S(24), 1, c, 1);
+        d_text(bx, by + S(38), S(86), S(18), i == 0 ? "Ganadas" : i == 1 ? "Perdidas" : i == 2 ? "Victorias" : "Mejor racha", S(11), 0, C_SUAVE, 1);
+    }
+    d_text(x + S(16), y + S(116), S(360), S(22), "Contra cada rival", S(15), 1, C_ORO, 0);
+    for (i = 0; i < NRIVALES; i++) orden[i] = i;
+    for (i = 1; i < NRIVALES; i++) {
+        int j;
+        for (j = i; j > 0; j--) {
+            int a = orden[j - 1], b = orden[j];
+            int da = g_rank.w[a] - g_rank.l[a], db = g_rank.w[b] - g_rank.l[b];
+            if (db > da || (db == da && g_rank.w[b] > g_rank.w[a])) { orden[j - 1] = b; orden[j] = a; } else break;
+        }
+    }
+    for (i = 0; i < NRIVALES; i++) {
+        int r = orden[i], by = y + S(142) + i * S(52), wv = g_rank.w[r], lv = g_rank.l[r];
+        d_rrect(x + S(16), by, S(370), S(46), S(10), C_PANEL2);
+        if (g_retratoPeq[r].p) d_img(&g_retratoPeq[r], x + S(22), by + S(6), 256);
+        d_text(x + S(64), by + S(4), S(220), S(20), RIVAL_NOMBRE[r], S(15), 1, C_CREMA, 0);
+        d_text(x + S(64), by + S(24), S(230), S(16), !wv && !lv ? "Sin jugar" : wv > lv ? "Le tienes tomada la medida" : wv < lv ? "Te tiene comido el terreno" : "Igualados",
+               S(11), 0, C_SUAVE, 0);
+        t[0] = 0; catInt(t, wv); d_text(x + S(296), by, S(40), S(46), t, S(18), 1, C_BUENAS, 1);
+        t[0] = 0; catInt(t, lv); d_text(x + S(338), by, S(40), S(46), t, S(18), 1, RGB(240, 140, 120), 1);
+    }
+    {
+        int hx = x + S(404), hw = w - S(420);
+        d_text(hx, y + S(46), hw, S(22), "Últimas partidas", S(15), 1, C_ORO, 0);
+        if (!g_rank.nhist) d_parrafo(hx, y + S(76), hw, S(18), "Aún no has terminado ninguna partida.", S(13), 0, C_SUAVE, 0, 2, 1);
+        for (i = 0; i < g_rank.nhist && i < 9; i++) {
+            PARTIDA *p = &g_rank.hist[i];
+            int by = y + S(72) + i * S(34), m = (p->fecha / 100) % 100;
+            d_rrect(hx, by, hw, S(30), S(8), C_PANEL2);
+            d_rect(hx, by + S(4), S(4), S(22), p->win ? C_BUENAS : RGB(240, 140, 120));
+            d_text(hx + S(10), by, S(90), S(30), p->win ? "Ganada" : p->abandoned ? "Abandonada" : "Perdida", S(12), 1, p->win ? C_BUENAS : RGB(240, 140, 120), 0);
+            strcpy(t, "vs "); cat(t, RIVAL_NOMBRE[p->rival]);
+            d_text(hx + S(96), by, S(90), S(30), t, S(12), 0, C_CREMA, 0);
+            t[0] = 0; catInt(t, p->you); cat(t, "–"); catInt(t, p->them);
+            d_text(hx + S(180), by, S(60), S(30), t, S(12), 1, C_CREMA, 0);
+            t[0] = 0; if (p->fecha) { catInt(t, p->fecha % 100); cat(t, " "); cat(t, mes[(m >= 1 && m <= 12) ? m - 1 : 0]); }
+            d_text(hx + hw - S(64), by, S(56), S(30), t, S(11), 0, C_GRIS, 2);
+        }
+    }
+    boton_pinta(x + S(16), y + h - S(58), S(170), S(44), B_BORRAR, "Borrar ranking", 0);
+    boton_pinta(x + w - S(236), y + h - S(58), S(220), S(44), B_NO, "Seguir jugando", 1);
+}
+static void pintaPregunta(const char *tit, const char *txt, const char *si, const char *no)
+{
+    int w = S(440), h = S(200), x = (g_W - w) / 2, y = (g_H - h) / 2;
+    panel(x, y, w, h);
+    d_text(x + S(16), y + S(18), w - S(32), S(32), tit, S(20), 1, C_ORO, 1);
+    d_parrafo(x + S(24), y + S(60), w - S(48), S(18), txt, S(14), 0, C_SUAVE, 1, 3, 1);
+    boton_pinta(x + S(20), y + h - S(66), S(190), S(48), B_SI, si, 0);
+    boton_pinta(x + w - S(210), y + h - S(66), S(190), S(48), B_NO, no, 1);
+}
+
+static void pinta(int W, int H)
+{
+    g_W = W; g_H = H;
+    g_nbot = 0;
+    img_prepara();
+    pintaFondo();
+    pintaBarra();
+    if (!g_hayPartida) return;
+    pintaRival();
+    pintaMarcador();
+    pintaMesa();
+    pintaMensaje();
+    pintaMano();
+    pintaVuelos();
+    if (g_ov == OV_NADA) pintaOpciones();
+    pintaToast();
+    if (g_ov != OV_NADA) {
+        g_nbot = 0;                 /* con una ventana abierta solo valen sus botones */
+        d_velo(0, 0, W, H, C_NEGRO, g_ov == OV_RESULTADO ? 140 : 170);
+        if (g_ov == OV_RESULTADO) pintaResultado();
+        else if (g_ov == OV_REGLAS) pintaReglas();
+        else if (g_ov == OV_RANKING || g_ov == OV_BORRAR) {
+            pintaRanking();
+            if (g_ov == OV_BORRAR) {
+                g_nbot = 0;
+                d_velo(0, 0, W, H, C_NEGRO, 120);
+                pintaPregunta("¿Borrar el ranking?", "Se borrarán todas las partidas ganadas y perdidas.", "Borrar", "Cancelar");
+            }
+        } else if (g_ov == OV_ABANDONAR)
+            pintaPregunta("¿Abandonar esta partida?", "Contará como perdida en el ranking.", "Abandonar", "Seguir jugando");
+    }
+}
+
+/* ¿hay algo moviéndose? (para repintar seguido) */
+static int animando(void)
+{
+    DWORD t = ahora();
+    int i;
+    for (i = 0; i < 4; i++) if (g_vuelo[i].activo) return 1;
+    for (i = 0; i < 6; i++) if (g_chips[i].pts && t - g_chips[i].t < 1500) return 1;
+    if (t - g_gestoT < 900 || t - g_lineaT < 500) return 1;
+    if (g_fx && t - g_fxT < 6100 && g_ov == OV_RESULTADO) return 1;
+    return 0;
+}
+static int lento(void) { return hablando(); }
+/* lo que se ve u oculta con el tiempo: si cambia, hay que repintar */
+static int firmaVisible(void)
+{
+    DWORD t = ahora();
+    return (g_toast[0] && t - g_toastT <= g_toastDur) | ((t - g_emoteT < 2400) << 1) | (hablando() << 2);
+}
+
+/* ======================= acciones ======================= */
+
+static void accion(int id)
+{
+    if (id >= B_CARTA && id < B_CARTA + 8) {
+        int orden[8], n = manoOrdenada(orden), i = id - B_CARTA;
+        if (i < n && E.turno == YO && !E.busy && !E.ended && !E.pendingCante) playCard(YO, orden[i]);
+        return;
+    }
+    if (id >= B_OPC && id < B_OPC + 8) {
+        int tipo[8], palo[8], n = opciones(tipo, palo), i = id - B_OPC;
+        if (i >= n) return;
+        if (tipo[i] == 0) playerSwap(); else if (tipo[i] == 1) singCante(palo[i]); else declineCante();
+        return;
+    }
+    switch (id) {
+    case B_VOZ:
+        g_sinVoces = !g_sinVoces;
+        if (g_sinVoces) paraVoz();
+        toast(g_sinVoces ? "Voces apagadas: los rivales siguen hablando por escrito" : "Voces activadas");
+        guarda();
+        break;
+    case B_SONIDO:
+        g_mudo = !g_mudo;
+        if (g_mudo) paraVoz();
+        toast(g_mudo ? "Sonido apagado" : "Sonido activado");
+        if (!g_mudo) efecto(EF_WIN, 0);
+        guarda();
+        break;
+    case B_RANKING: g_ov = OV_RANKING; break;
+    case B_REGLAS: g_ov = OV_REGLAS; break;
+    case B_NUEVA: nuevaPartida(); break;
+    case B_OK:
+        if (g_ov == OV_RESULTADO) botonResultado();
+        else g_ov = OV_NADA;
+        break;
+    case B_BORRAR: g_ov = OV_BORRAR; break;
+    case B_SI:
+        if (g_ov == OV_ABANDONAR) abandonar();
+        else if (g_ov == OV_BORRAR) { memset(&g_rank, 0, sizeof(g_rank)); guarda(); g_ov = OV_RANKING; }
+        break;
+    case B_NO:
+        g_ov = g_ov == OV_BORRAR ? OV_RANKING : OV_NADA;
+        break;
+    }
+    g_sucio = 1;
+}
+
+/* ======================= PREVIEW (Linux): capturas y pruebas ======================= */
+#ifdef PREVIEW
+
+static int cuentaCartas(void)
+{
+    int cuenta[40], i, ok = 1;
+    memset(cuenta, 0, sizeof(cuenta));
+    for (i = 0; i < E.n[YO]; i++) cuenta[E.mano[YO][i]]++;
+    for (i = 0; i < E.n[EL]; i++) cuenta[E.mano[EL][i]]++;
+    for (i = 0; i < E.nmazo; i++) cuenta[E.mazo[i]]++;
+    for (i = 0; i < E.nmesa; i++) if (!E.visto[E.mesa[i]]) cuenta[E.mesa[i]]++;
+    for (i = 0; i < E.nvistos; i++) cuenta[E.vistos[i]]++;
+    if (E.triunfo >= 0) cuenta[E.triunfo]++;
+    for (i = 0; i < 40; i++) if (cuenta[i] != 1) ok = 0;
+    return ok && E.n[YO] <= 6 && E.n[EL] <= 6;
+}
+
+static int g_manoComprobada = 0, g_errores = 0, g_cantesYo = 0, g_cantesDespues = 0;
+/* un paso de la simulación: el jugador elige al azar entre lo que puede hacer */
+static int simPaso(void)
+{
+    if (!cuentaCartas()) { fprintf(stderr, "ERROR: cartas descuadradas\n"); g_errores++; return 0; }
+    if (E.ended && !E.n[YO] && !E.n[EL] && g_manoComprobada != E.hand) {
+        int s, cantes = 0, w;
+        for (w = 0; w < 2; w++) for (s = 0; s < 4; s++) if (E.cantados[w] & (1 << s)) cantes += cantePoints(s);
+        g_manoComprobada = E.hand;
+        if (E.handScores[YO] + E.handScores[EL] != 130 + cantes) {
+            fprintf(stderr, "ERROR: la mano suma %d (cantes %d)\n", E.handScores[YO] + E.handScores[EL], cantes);
+            g_errores++;
+        }
+    }
+    if (g_ov == OV_RESULTADO) { if (E.matchOver) return 0; botonResultado(); return 1; }
+    if (E.pendingCante) {
+        int tipo[8], palo[8], n = opciones(tipo, palo), k = azar(4) ? 0 : azar(n);
+        if (tipo[k] == 1) { g_cantesYo++; if (E.nmazo || E.triunfo >= 0 || E.trick > 1) { /* cante tras robar */ } }
+        accion(B_OPC + k);
+        return 1;
+    }
+    if (E.turno == YO && !E.busy && !E.ended) {
+        int legal[8], n = legalCards(YO, legal);
+        playCard(YO, legal[azar(n)]);
+        return 1;
+    }
+    g_reloj += 50;
+    ejecutaTareas();
+    return 1;
+}
+
+static void asienta(int ms) { g_reloj += ms; }
+
+static int buscaEscena(const char *esc)
+{
+    int pasos;
+    for (pasos = 0; pasos < 20000; pasos++) {
+        int ok = 0;
+        if (!strcmp(esc, "juego")) ok = E.trick >= 4 && E.turno == YO && !E.busy && E.nmesa == 1 && g_ov == OV_NADA && !E.pendingCante;
+        else if (!strcmp(esc, "cante")) ok = E.pendingCante && E.npending > 0;
+        else if (!strcmp(esc, "cambio")) ok = E.pendingCante && E.pendingSwap;
+        else if (!strcmp(esc, "arrastre")) ok = !E.nmazo && E.triunfo < 0 && E.turno == YO && !E.busy && E.nmesa == 1 && g_ov == OV_NADA && E.n[YO] >= 3;
+        else if (!strcmp(esc, "vueltas")) ok = g_ov == OV_RESULTADO && !E.matchOver;
+        else if (!strcmp(esc, "victoria")) ok = g_ov == OV_RESULTADO && E.matchOver && g_resIcono == IC_TROFEO;
+        else if (!strcmp(esc, "derrota")) ok = g_ov == OV_RESULTADO && E.matchOver && g_resIcono == IC_PLUMA;
+        if (ok) return 1;
+        if (!simPaso()) return 0;
+    }
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    int W, H, semilla, ok = 1;
+    const char *esc;
+    FILE *f = fopen(getenv("GRAFICOS") ? getenv("GRAFICOS") : "app/graficos.bin", "rb");
+    if (f) {
+        static unsigned char b[3000000];
+        int n = (int)fread(b, 1, sizeof(b), f);
+        fclose(f);
+        if (!img_carga(b, n)) fprintf(stderr, "graficos.bin no válido\n");
+    } else fprintf(stderr, "Aviso: sin app/graficos.bin (se dibujan cartas sencillas)\n");
+
+    if (argc > 1 && !strcmp(argv[1], "prueba")) {
+        int n = argc > 2 ? atoi(argv[2]) : 200, i, ganaEl = 0, vueltas = 0;
+        for (i = 0; i < n; i++) {
+            g_semilla = 1000 + i;
+            newGame(0);
+            while (simPaso()) ;
+            if (g_resIcono == IC_PLUMA) ganaEl++;
+            if (E.vueltas) vueltas++;
+        }
+        printf("%d partidas: el rival gana %d, se fueron de vueltas %d, cantes del jugador %d, errores %d\n",
+               n, ganaEl, vueltas, g_cantesYo, g_errores);
+        return g_errores ? 1 : 0;
+    }
+    W = argc > 1 ? atoi(argv[1]) : 800; H = argc > 2 ? atoi(argv[2]) : 480;
+    esc = argc > 4 ? argv[4] : "inicio";
+    semilla = argc > 5 ? atoi(argv[5]) : 7;
+    g_sf = cairo_image_surface_create(CAIRO_FORMAT_RGB16_565, W, H);
+    cr = cairo_create(g_sf);
+    g_px = (unsigned short *)cairo_image_surface_get_data(g_sf);
+    g_paso = cairo_image_surface_get_stride(g_sf) / 2;
+    g_W = W; g_H = H;
+    g_esc = W * 100 / 800 < H * 100 / 480 ? W * 100 / 800 : H * 100 / 480;
+
+    g_semilla = (unsigned long)semilla;
+    if (!strcmp(esc, "ranking") || !strcmp(esc, "borrar")) {
+        int i;
+        for (i = 0; i < 7; i++) { newGame(0); while (simPaso()) ; }
+    }
+    newGame(1);
+    if (!strcmp(esc, "inicio") || !strcmp(esc, "reglas") || !strcmp(esc, "ranking") || !strcmp(esc, "borrar") || !strcmp(esc, "abandonar")) {
+        asienta(300);
+        if (!strcmp(esc, "reglas")) g_ov = OV_REGLAS;
+        if (!strcmp(esc, "ranking")) g_ov = OV_RANKING;
+        if (!strcmp(esc, "borrar")) g_ov = OV_BORRAR;
+        if (!strcmp(esc, "abandonar")) { while (E.trick < 3) simPaso(); g_ov = OV_ABANDONAR; }
+    } else {
+        int intento;
+        for (intento = 0; intento < 300; intento++) {
+            if (buscaEscena(esc)) break;
+            g_semilla = (unsigned long)(semilla * 977 + intento * 31 + 1);
+            memset(&g_rank, 0, sizeof(g_rank));
+            newGame(1);
+        }
+        if (intento == 300) { fprintf(stderr, "No encuentro la escena %s\n", esc); ok = 0; }
+        asienta(!strcmp(esc, "victoria") || !strcmp(esc, "derrota") ? 1300 : 300);
+        if (!strcmp(esc, "juego")) toast("Tienes las 20 en Copas: gana una baza para cantarlas");
+    }
+    pinta(W, H);
+    cairo_surface_write_to_png(g_sf, argc > 3 ? argv[3] : "captura.png");
+    return ok ? 0 : 1;
+}
+#else
+
+/* ======================= ventana (Windows CE y PC) ======================= */
+
+#define ID_TIMER 1
+static HBITMAP g_bmp = NULL;
+static void *g_bits = NULL;
+static int g_bmpW = 0, g_bmpH = 0, g_x0, g_y0, g_apretado = 0, g_tic = 0, g_firma = 0;
+static DWORD g_ultIdle = 0;
+
+static void leeConfig(void)
+{
+    static char t[2048];
+    int n = leeArchivo("Guinote.ini", t, sizeof(t) - 1);
+    char *p;
+    if (n <= 0) return;
+    t[n] = 0;
+    p = t;
+    while (*p) {
+        char *fin = p;
+        while (*fin && *fin != '\n') fin++;
+        if (*fin) *fin++ = 0;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p != '#' && *p != ';') {
+            char *v = strchr(p, '=');
+            if (v) {
+                v++;
+                while (*v == ' ') v++;
+                if (!strncmp(p, "volumen", 7)) { g_volumen = atoi(v); if (g_volumen < 0) g_volumen = 0; if (g_volumen > 150) g_volumen = 150; }
+            }
+        }
+        p = fin;
+    }
+}
+
+static void tamano(int w, int h)
+{
+    if (w <= 0 || h <= 0) return;
+    g_W = w; g_H = h;
+    g_esc = w * 100 / 800 < h * 100 / 480 ? w * 100 / 800 : h * 100 / 480;
+    if (g_esc < 50) g_esc = 50;
+}
+
+/* fondo de pantalla en memoria, RGB565 (el formato de la pantalla de la radio) */
+static int creaDib(HDC dc, int w, int h)
+{
+    struct { BITMAPINFOHEADER h; DWORD m[3]; } bi;
+    if (g_bmp && g_bmpW == w && g_bmpH == h) return 1;
+    if (g_bmp) DeleteObject(g_bmp);
+    memset(&bi, 0, sizeof(bi));
+    bi.h.biSize = sizeof(BITMAPINFOHEADER);
+    bi.h.biWidth = w; bi.h.biHeight = h;        /* de abajo arriba: lo admiten todos */
+    bi.h.biPlanes = 1; bi.h.biBitCount = 16; bi.h.biCompression = BI_BITFIELDS;
+    bi.m[0] = 0xF800; bi.m[1] = 0x07E0; bi.m[2] = 0x001F;
+    g_bmp = CreateDIBSection(dc, (BITMAPINFO *)&bi, DIB_RGB_COLORS, &g_bits, NULL, 0);
+    if (!g_bmp) { g_bits = NULL; return 0; }
+    g_bmpW = w; g_bmpH = h;
+    {
+        int paso = ((w * 2 + 3) & ~3) / 2;
+        g_px = (unsigned short *)g_bits + (h - 1) * paso;
+        g_paso = -paso;
+    }
+    return 1;
+}
+
+static void cargaGraficos(HINSTANCE hi)
+{
+    HRSRC r = FindResourceW(hi, MAKEINTRESOURCEW(2), (LPCWSTR)RT_RCDATA);
+    if (r) {
+        HGLOBAL g = LoadResource(hi, r);
+        DWORD n = SizeofResource(hi, r);
+        const unsigned char *p = g ? (const unsigned char *)LockResource(g) : NULL;
+        if (p && img_carga(p, (int)n)) return;
+    }
+    {   /* si no va dentro del .exe, junto a él */
+        unsigned char *b;
+        int n = leeArchivoBin("graficos.bin", &b);
+        if (n > 0) img_carga(b, n);
+        free(b);
+    }
+}
+
+static LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp)
+{
+    switch (msg) {
+    case WM_CREATE:
+        SetTimer(hw, ID_TIMER, 40, NULL);
+        return 0;
+    case WM_SIZE:
+        tamano(LOWORD(lp), HIWORD(lp));
+        InvalidateRect(hw, NULL, FALSE);
+        return 0;
+    case WM_TIMER: {
+        int f;
+        DWORD t = ahora();
+        if (ejecutaTareas()) g_sucio = 1;
+        if (t - g_ultIdle > 2000) { g_ultIdle = t; checkIdle(); }
+        g_tic++;
+        f = firmaVisible();
+        if (g_sucio || animando() || f != g_firma || (lento() && g_tic % 3 == 0)) {
+            g_firma = f;
+            InvalidateRect(hw, NULL, FALSE);
+        }
+        return 0;
+    }
+    case MM_WOM_DONE:
+        audioHecho((WAVEHDR *)lp);
+        return 0;
+    case WM_APP + 2:
+        vozTerminada();
+        return 0;
+    case WM_LBUTTONDOWN: {
+        int x = (short)LOWORD(lp), y = (short)HIWORD(lp);
+        SetCapture(hw);
+        g_apretado = 1; g_x0 = x; g_y0 = y;
+        g_botPulsado = botonEn(x, y);
+        InvalidateRect(hw, NULL, FALSE);
+        return 0;
+    }
+    case WM_LBUTTONUP: {
+        int x = (short)LOWORD(lp), y = (short)HIWORD(lp), b = g_botPulsado;
+        ReleaseCapture();
+        if (!g_apretado) return 0;
+        g_apretado = 0; g_botPulsado = 0;
+        /* en pantallas resistivas el dedo se mueve un poco: vale si se suelta cerca */
+        if (b && (botonEn(x, y) == b || (abs(x - g_x0) < S(20) && abs(y - g_y0) < S(20)))) {
+            if (b == B_SALIR) { guarda(); DestroyWindow(hw); return 0; }
+            accion(b);
+        }
+        InvalidateRect(hw, NULL, FALSE);
+        return 0;
+    }
+    case WM_KEYDOWN:
+        if (wp >= '1' && wp <= '6' && g_ov == OV_NADA) {
+            if (E.pendingCante) accion(B_OPC + (int)(wp - '1')); else accion(B_CARTA + (int)(wp - '1'));
+        } else if (wp == VK_RETURN && g_ov != OV_NADA) accion(g_ov == OV_ABANDONAR || g_ov == OV_BORRAR ? B_NO : g_ov == OV_RANKING ? B_NO : B_OK);
+        else if (wp == VK_ESCAPE || wp == VK_BACK) {
+            if (g_ov == OV_REGLAS || g_ov == OV_RANKING || g_ov == OV_ABANDONAR || g_ov == OV_BORRAR) accion(B_NO);
+            else { guarda(); DestroyWindow(hw); return 0; }
+        }
+        InvalidateRect(hw, NULL, FALSE);
+        return 0;
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        RECT rc;
+        HDC dc = BeginPaint(hw, &ps), mem;
+        HGDIOBJ old;
+        GetClientRect(hw, &rc);
+        if (rc.right != g_W || rc.bottom != g_H) tamano(rc.right, rc.bottom);
+        if (creaDib(dc, rc.right, rc.bottom)) {
+            mem = CreateCompatibleDC(dc);
+            old = SelectObject(mem, g_bmp);
+            g_dc = mem;
+            pinta(rc.right, rc.bottom);
+            BitBlt(dc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
+            SelectObject(mem, old);
+            DeleteDC(mem);
+        }
+        g_sucio = 0;
+        EndPaint(hw, &ps);
+        return 0;
+    }
+    case WM_DESTROY:
+        KillTimer(hw, ID_TIMER);
+        paraVoz();
+        audioCierra();
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcW(hw, msg, wp, lp);
+}
+
+#ifdef UNDER_CE
+int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR cmd, int show)
+#else
+int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR cmd, int show)
+#endif
+{
+    WNDCLASSW wc;
+    MSG msg;
+    HWND prev;
+    int W = GetSystemMetrics(SM_CXSCREEN), H = GetSystemMetrics(SM_CYSCREEN);
+    (void)hPrev; (void)cmd;
+    prev = FindWindowW(L"GuinoteCE", NULL);
+    if (prev) { SetForegroundWindow(prev); return 0; }
+    g_semilla = GetTickCount();
+    leeConfig();
+    cargaGraficos(hInst);
+    memset(&wc, 0, sizeof(wc));
+    wc.lpfnWndProc = WndProc;
+    wc.hInstance = hInst;
+    wc.hIcon = LoadIconW(hInst, MAKEINTRESOURCEW(1));   /* icono de app/guinote.rc */
+    wc.lpszClassName = L"GuinoteCE";
+    RegisterClassW(&wc);
+#ifndef UNDER_CE
+    {   /* en el PC: ventana del tamaño de una radio de 7" para probar */
+        RECT r; r.left = 0; r.top = 0; r.right = 800; r.bottom = 480;
+        (void)W; (void)H;
+        AdjustWindowRect(&r, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, FALSE);
+        g_hwnd = CreateWindowExW(0, L"GuinoteCE", L"Gui\x00F1ote de Sobremesa",
+                                 WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_VISIBLE,
+                                 CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top,
+                                 NULL, NULL, hInst, NULL);
+    }
+#else
+    g_hwnd = CreateWindowExW(WS_EX_TOPMOST, L"GuinoteCE", L"Gui\x00F1ote", WS_POPUP | WS_VISIBLE,
+                             0, 0, W, H, NULL, NULL, hInst, NULL);
+#endif
+    if (!g_hwnd) return 1;
+    if (!cargaDatos()) newGame(1);
+    ShowWindow(g_hwnd, show);
+    UpdateWindow(g_hwnd);
+    while (GetMessageW(&msg, NULL, 0, 0)) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    return 0;
+}
+#endif

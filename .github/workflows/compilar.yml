@@ -1,0 +1,101 @@
+name: Compilar Guiñote CE
+
+on:
+  push:
+    branches: [main]
+    paths: ["app/**", "herramientas/**", "original/**", "pruebas/**", "Guinote.ini", "LEEME.txt", ".github/workflows/compilar.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CEGCC_PREFIX: /opt/cegcc
+
+jobs:
+  compilar:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      # El compilador para Windows CE (cegcc, arm-mingw32ce) ya está hecho en la release
+      # "compilador" de cocute/resultadosCE: se reutiliza en vez de compilarlo otra vez (1-2 h).
+      - name: Recuperar el compilador (cache)
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CEGCC_PREFIX }}
+          key: cegcc-arm-resultadosce-v1
+
+      - name: Descargar el compilador de cocute/resultadosCE
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download compilador -R cocute/resultadosCE -p cegcc-arm.tar.gz -D /tmp \
+            || curl -fsSL -o /tmp/cegcc-arm.tar.gz https://github.com/cocute/resultadosCE/releases/download/compilador/cegcc-arm.tar.gz
+          sudo tar -C / -xzf /tmp/cegcc-arm.tar.gz
+          sudo chown -R "$USER" "$CEGCC_PREFIX"
+
+      - name: Herramientas
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64 libcairo2-dev fonts-dejavu-core ffmpeg python3-pil
+
+      - name: Preparar gráficos, frases, icono y voces
+        run: |
+          python3 herramientas/graficos.py
+          python3 herramientas/frases.py
+          python3 herramientas/icono.py
+          herramientas/voces.sh salida/voces
+
+      - name: Probar las reglas (500 partidas simuladas) y hacer capturas
+        run: |
+          gcc -DPREVIEW -O2 app/guinote.c -o preview $(pkg-config --cflags --libs cairo) -lm
+          ./preview prueba 500
+          pruebas/capturas.sh ./preview capturas
+
+      - name: Compilar Guinote.exe (radio, Windows CE ARM)
+        run: |
+          export PATH="$CEGCC_PREFIX/bin:$PATH"
+          mkdir -p salida/ce
+          (cd app && arm-mingw32ce-windres guinote.rc -O coff -o /tmp/recursos-ce.o)
+          arm-mingw32ce-gcc -O2 -Wall -DUNICODE -D_UNICODE -DUNDER_CE app/guinote.c /tmp/recursos-ce.o \
+            -o salida/ce/Guinote.exe -lm
+          arm-mingw32ce-strip salida/ce/Guinote.exe
+          file salida/ce/Guinote.exe
+          cp Guinote.ini LEEME.txt salida/ce/
+
+      - name: Compilar GuinotePC.exe (prueba en Windows 10/11)
+        run: |
+          mkdir -p salida/pc
+          (cd app && x86_64-w64-mingw32-windres guinote.rc -O coff -o /tmp/recursos-pc.o)
+          x86_64-w64-mingw32-gcc -O2 -Wall -municode -mwindows -DUNICODE app/guinote.c /tmp/recursos-pc.o \
+            -o salida/pc/GuinotePC.exe -lwinmm -lm
+          x86_64-w64-mingw32-strip salida/pc/GuinotePC.exe
+          cp Guinote.ini LEEME.txt salida/pc/
+
+      - name: Empaquetar
+        run: |
+          cp -r salida/voces salida/ce/ && cp -r salida/voces salida/pc/
+          (cd salida/ce && zip -qr ../../Guinote-WinCE.zip .)
+          (cd salida/pc && zip -qr ../../Guinote-PC.zip .)
+          ls -la *.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: guinote
+          path: |
+            Guinote-WinCE.zip
+            Guinote-PC.zip
+            capturas/
+
+      - name: Publicar en Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="v1.0.${{ github.run_number }}"
+          gh release create "$V" Guinote-WinCE.zip Guinote-PC.zip \
+            salida/ce/Guinote.exe salida/ce/Guinote.ini salida/ce/LEEME.txt capturas/*.png \
+            -R "$GITHUB_REPOSITORY" --title "Guiñote CE ${V#v}" --latest \
+            --notes "**Guinote-WinCE.zip**: para la radio (Windows CE, ARM): copia su contenido (Guinote.exe, Guinote.ini y la carpeta voces) a la tarjeta, por ejemplo \`\\SDMemory\\APPS\\GUINOTE\\\`, y ejecuta Guinote.exe. También están sueltos **Guinote.exe**, **Guinote.ini** y **LEEME.txt** (sin la carpeta de voces los rivales hablan solo por escrito). **Guinote-PC.zip**: la misma app para probar en un PC con Windows (GuinotePC.exe)."
