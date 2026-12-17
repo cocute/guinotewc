@@ -3078,6 +3078,23 @@ static DWORD g_ultIdle = 0;
    multimedia (ASRC_MEDIA), así que al arrancar se pide esa fuente y se quita
    el silencio; al salir se vuelve a la fuente que había.
    No se usa la clase C++/MFC: se carga la DLL y se buscan sus funciones. */
+/* clave de API_Register metida en el exe al compilar (herramientas/clave.py) */
+#if defined(__has_include)
+#if __has_include("clave.h")
+#include "clave.h"
+#endif
+#endif
+#ifndef CLAVE_N
+#define CLAVE_N 0
+#endif
+#if CLAVE_N > 0
+static unsigned claveMascara(unsigned semilla, unsigned i)
+{
+    unsigned x = semilla ^ ((i + 1) * 2654435761u);
+    x ^= x >> 15; x *= 2246822519u; x ^= x >> 13;
+    return x & 0xFF;
+}
+#endif
 enum { ASRC_FMRADIO = 0, ASRC_AMRADIO, ASRC_CD, ASRC_MEDIA, ASRC_IPOD, ASRC_PHONE, ASRC_NAVI,
        ASRC_AUX, ASRC_DAB, ASRC_INFO, ASRC_BELL, ASRC_BLUETOOTH, ASRC_MASTER };
 typedef int (*APIFN0)(void);
@@ -3216,16 +3233,32 @@ static void apiArranca(void)
     apiLlama0("API_Version");
     apiLlama0("API_Devel");
     {   APIREG f = (APIREG)apiFn("API_Register", &cs);
-        apiLog("API_Register(clave de ", (int)strlen(g_apiClave)); apiLog(" letras, ", g_apiIndice); apiLog(")", -99999);
+        apiLog("API_Register", -99999);
         if (!f) apiLog(": no está en la librería\r\n", -99999);
-        else if (!g_apiClave[0]) apiLog(": falta api5020_clave en Guinote.ini, no se llama\r\n", -99999);
+        else if (!g_apiClave[0] && !CLAVE_N) apiLog(": falta api5020_clave en Guinote.ini, no se llama\r\n", -99999);
         else if (cs) apiLog(": pide un CString de MFC, no se llama\r\n", -99999);
         else {
             WCHAR k[80];
-            int n = u8a16(g_apiClave, (int)strlen(g_apiClave), k, 79), res;
+            int n, res, indice = g_apiIndice;
+            if (g_apiClave[0]) {
+                n = u8a16(g_apiClave, (int)strlen(g_apiClave), k, 79);
+                apiLog(" [clave del ini]", -99999);
+            } else {
+#if CLAVE_N > 0
+                unsigned j, mi = 0;
+                for (j = 0; j < CLAVE_N && j < 79; j++) k[j] = (WCHAR)(CLAVE_X[j] ^ claveMascara(CLAVE_SEMILLA, j));
+                n = (int)j;
+                for (j = 0; j < 4; j++) mi |= claveMascara(CLAVE_SEMILLA, 1000 + j) << (8 * j);
+                indice = (int)(CLAVE_IDX ^ mi);
+#else
+                n = 0;
+#endif
+                apiLog(" [clave del exe]", -99999);
+            }
             k[n] = 0;
             apiGuarda();
-            res = f(k, g_apiIndice);
+            res = f(k, indice);
+            memset(k, 0, sizeof(k)); indice = 0;
             apiLog(" -> ", res); apiLog("\r\n", -99999);
         }
         apiGuarda();

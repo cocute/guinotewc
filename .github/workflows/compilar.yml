@@ -42,6 +42,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y gcc-mingw-w64-x86-64 libcairo2-dev fonts-dejavu-core ffmpeg python3-pil
 
+      - name: Clave de api5020.dll (secretos del repositorio, camuflada en el exe)
+        env:
+          API5020_CLAVE: ${{ secrets.API5020_CLAVE }}
+          API5020_INDICE: ${{ secrets.API5020_INDICE }}
+        run: python3 herramientas/clave.py
+
       - name: Preparar gráficos, frases, icono y voces
         run: |
           python3 herramientas/graficos.py
