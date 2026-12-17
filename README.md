@@ -12,7 +12,7 @@
 ![Arrastre](docs/arrastre.png) ![Victoria](docs/victoria.png)
 ![Reglas](docs/reglas.png) ![Ranking](docs/ranking.png)
 
-**¿No se oye?** Pon la radio en una fuente multimedia (USB/SD/Bluetooth) en vez de FM o AUX, activa la mezcla del GPS si la tiene, y prueba `audio_siempre=1` en `Guinote.ini`. El juego deja en `Guinote-audio.txt` qué formatos de sonido acepta la radio.
+**¿No se oye?** La radio tiene varias salidas de sonido. Pon `audio_prueba=1` en `Guinote.ini`: el juego suena por cada salida (la N da N+1 pitidos). Luego pon la que se oyó en `audio_salida=`. Si no se oye ninguna, prueba con la radio en una fuente multimedia (USB/SD/Bluetooth).
 
 ## Reglas
 - Partida a 101: hasta 50 son malas, desde 51 buenas. Si nadie llega a 101 al acabar la mano, se juega **de vueltas** conservando los tantos y gana el primero que llegue.

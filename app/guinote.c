@@ -1752,6 +1752,7 @@ static int g_wlibre[NBUF];
 static int g_silencio = 0, g_volumen = 100, g_audioMal = 0;
 static int g_outFrec = 0, g_outCan = 0, g_outFrames = BUFM;      /* formato con el que se abrió */
 static int g_iniFrec = 0, g_iniCan = 0, g_audioSiempre = 0;      /* de Guinote.ini */
+static int g_iniSalida = -1, g_audioPrueba = 0;                 /* audio_salida, audio_prueba */
 static unsigned g_fase = 65536;
 static short g_mAnt = 0, g_mAct = 0;
 static DWORD g_audioMalT = 0;
@@ -1913,7 +1914,8 @@ static int abreFormato(UINT disp, int frec, int can)
     r = waveOutOpen(&g_wo, disp, &f, (DWORD_PTR)g_hwnd, 0, CALLBACK_WINDOW);
 #endif
     if (!g_audioLogHecho) {
-        logAudio(disp == WAVE_MAPPER ? "  abrir (mapper) " : "  abrir (dispositivo 0) ", -99999);
+        if (disp == WAVE_MAPPER) logAudio("  abrir (mapper) ", -99999);
+        else { logAudio("  abrir (salida ", (int)disp); logAudio(") ", -99999); }
         logAudio("", frec); logAudio(" Hz, canales ", can); logAudio(" -> resultado ", (int)r);
         logAudio(r == MMSYSERR_NOERROR ? " (bien)\r\n" : " (error)\r\n", -99999);
     }
@@ -1921,6 +1923,14 @@ static int abreFormato(UINT disp, int frec, int can)
     g_outFrec = frec; g_outCan = can;
     g_outFrames = BUFM * frec / FREC;
     return 1;
+}
+static int abreEn(UINT disp)
+{
+    static const int fmt[6][2] = { { 44100, 2 }, { 48000, 2 }, { 22050, 1 }, { 22050, 2 }, { 44100, 1 }, { 16000, 1 } };
+    int k;
+    if (g_iniFrec > 0 && abreFormato(disp, g_iniFrec, g_iniCan == 1 ? 1 : 2)) return 1;
+    for (k = 0; k < 6; k++) if (abreFormato(disp, fmt[k][0], fmt[k][1])) return 1;
+    return 0;
 }
 static void audioArranca(void)
 {
@@ -1930,10 +1940,9 @@ static void audioArranca(void)
         g_audioMal = 0;
     }
     if (!g_wo) {
-        static const int fmt[6][2] = { { 44100, 2 }, { 48000, 2 }, { 22050, 1 }, { 22050, 2 }, { 44100, 1 }, { 16000, 1 } };
         int k, ok = 0;
+        UINT nd = waveOutGetNumDevs();
         if (!g_audioLogHecho) {
-            UINT nd = waveOutGetNumDevs();
             g_audioLog[0] = 0;
             logAudio("Guiñote CE - prueba del audio\r\nDispositivos de salida: ", (int)nd);
             logAudio("\r\n", -99999);
@@ -1945,12 +1954,19 @@ static void audioArranca(void)
                     for (j = 0; j < 31 && c.szPname[j]; j++) nombre[j] = c.szPname[j] < 128 ? (char)c.szPname[j] : '?';
                     nombre[j] = 0;
                     logAudio("  ", k); logAudio(": ", -99999); logAudio(nombre, -99999);
-                    logAudio(" formatos=", (int)c.dwFormats); logAudio(" soporte=", (int)c.dwSupport); logAudio("\r\n", -99999);
+                    logAudio(" formatos=", (int)c.dwFormats); logAudio(" soporte=", (int)c.dwSupport);
                 }
+                {   /* volumen general de cada salida: lo anota y lo pone al máximo */
+                    DWORD v = 0;
+                    if (waveOutGetVolume((HWAVEOUT)(UINT_PTR)k, &v) == MMSYSERR_NOERROR) logAudio(" volumen=", (int)(v & 0xFFFF));
+                    waveOutSetVolume((HWAVEOUT)(UINT_PTR)k, 0xFFFFFFFF);
+                }
+                logAudio("\r\n", -99999);
             }
+            logAudio("audio_salida=", g_iniSalida); logAudio(g_iniSalida < 0 ? " (la que elija la radio)\r\n" : "\r\n", -99999);
         }
-        if (g_iniFrec > 0) ok = abreFormato(WAVE_MAPPER, g_iniFrec, g_iniCan == 1 ? 1 : 2) || abreFormato(0, g_iniFrec, g_iniCan == 1 ? 1 : 2);
-        for (k = 0; !ok && k < 6; k++) ok = abreFormato(WAVE_MAPPER, fmt[k][0], fmt[k][1]) || abreFormato(0, fmt[k][0], fmt[k][1]);
+        if (g_iniSalida >= 0 && g_iniSalida < (int)nd) ok = abreEn((UINT)g_iniSalida);
+        if (!ok) ok = abreEn(WAVE_MAPPER) || abreEn(0);
         if (!ok) {
             g_audioMal = 1; g_audioMalT = ahora();
             if (!g_audioLogHecho) {
@@ -1987,6 +2003,7 @@ static void audioArranca(void)
 static void audioHecho(WAVEHDR *h)
 {
     int i, pendientes = 0;
+    if (!(h->dwFlags & WHDR_DONE)) return;   /* aviso viejo de una salida ya cerrada */
     for (i = 0; i < NBUF; i++) if (h == &g_wh[i]) g_wlibre[i] = 1;
     if (!g_wo) return;
     if (g_audioSiempre || audioActivo() || g_silencio < FREC) {
@@ -2006,6 +2023,35 @@ static void efecto(int ef, double retraso)
     if (k < 0) k = 0;
     g_cef[k].pcm = g_efPcm[ef]; g_cef[k].n = g_efN[ef]; g_cef[k].pos = -(int)(retraso * FREC); g_cef[k].propio = 0;
     audioArranca();
+}
+/* audio_prueba=1: suena por cada salida de la radio, una tras otra.
+   La salida N da N+1 pitidos; la que se oiga se pone en audio_salida. */
+static int g_salidaIni = -1;
+static void pruebaSalida(int k)
+{
+    int n = (int)waveOutGetNumDevs(), i;
+    char t[160]; WAVEOUTCAPS c;
+    if (k == 0) g_salidaIni = g_iniSalida;
+    audioCierra();
+    g_audioMal = 0;
+    if (k >= n || k > 7) {
+        g_iniSalida = g_salidaIni;
+        toast("Prueba terminada. Pon en Guinote.ini audio_salida= el número de la salida que se oyó, y audio_prueba=0");
+        return;
+    }
+    g_iniSalida = k;
+    memset(&c, 0, sizeof(c));
+    t[0] = 0; cat(t, "Prueba de sonido: salida "); catInt(t, k);
+    if (waveOutGetDevCaps(k, &c, sizeof(c)) == MMSYSERR_NOERROR) {
+        char nombre[40]; int j;
+        for (j = 0; j < 31 && c.szPname[j]; j++) nombre[j] = c.szPname[j] < 128 ? (char)c.szPname[j] : '?';
+        nombre[j] = 0;
+        cat(t, " ("); cat(t, nombre); cat(t, ")");
+    }
+    cat(t, ", "); catInt(t, k + 1); cat(t, k ? " pitidos" : " pitido");
+    toast(t);
+    for (i = 0; i <= k; i++) efecto(EF_COINS, 0.3 + 0.7 * i);
+    later(pruebaSalida, k + 1, 6000);
 }
 
 /* --- ficheros WAV de las voces: PCM de 16 bits o IMA ADPCM --- */
@@ -3048,6 +3094,8 @@ static void leeConfig(void)
                 else if (!strncmp(p, "audio_frecuencia", 16)) g_iniFrec = atoi(v);
                 else if (!strncmp(p, "audio_canales", 13)) g_iniCan = atoi(v);
                 else if (!strncmp(p, "audio_siempre", 13)) g_audioSiempre = atoi(v);
+                else if (!strncmp(p, "audio_salida", 12)) g_iniSalida = (*v >= '0' && *v <= '9') ? atoi(v) : -1;
+                else if (!strncmp(p, "audio_prueba", 12)) g_audioPrueba = atoi(v);
             }
         }
         p = fin;
@@ -3232,6 +3280,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR cmd, int show)
     if (!g_hwnd) return 1;
     if (!cargaDatos()) newGame(1);
     if (g_audioSiempre && !g_mudo) audioArranca();
+    if (g_audioPrueba) later(pruebaSalida, 0, 1500);
     ShowWindow(g_hwnd, show);
     UpdateWindow(g_hwnd);
     while (GetMessageW(&msg, NULL, 0, 0)) {

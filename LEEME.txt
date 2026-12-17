@@ -27,11 +27,13 @@ El volumen se cambia en Guinote.ini.
 
 SI NO SE OYE NADA
 -----------------
-1. Pon la radio en una fuente multimedia (USB, SD o música Bluetooth) en vez
-   de FM/AM o AUX, sube el volumen y vuelve al juego. En muchas radios el
-   audio de los programas solo sale por el canal multimedia/navegador.
-2. Si la radio tiene ajuste de "mezcla GPS", "monitor GPS" o volumen del
-   navegador, actívalo y súbelo.
-3. Pon audio_siempre=1 en Guinote.ini.
-4. Mira Guinote-audio.txt (lo crea el juego junto al .exe): dice qué formatos
-   de sonido ha aceptado la radio.
+La radio tiene 4 salidas de sonido y el juego puede estar usando una que no
+llega a los altavoces. Para encontrar la buena:
+1. En Guinote.ini pon audio_prueba=1 y abre el juego.
+2. Suena por cada salida, una tras otra: la 0 da 1 pitido, la 1 da 2,
+   la 2 da 3 y la 3 da 4. En la pantalla pone qué salida está probando.
+3. Pon en Guinote.ini audio_salida= el número de la que se oyó, y vuelve a
+   poner audio_prueba=0.
+Si no se oye ninguna, repite la prueba con la radio en una fuente multimedia
+(USB, SD o música Bluetooth) en vez de FM o AUX, y con la mezcla del GPS
+activada si la radio la tiene.
