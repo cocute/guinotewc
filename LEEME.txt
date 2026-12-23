@@ -20,7 +20,17 @@ CÓMO SE JUEGA
 
 BOTONES DE ARRIBA
 - Bocadillo: voces de los rivales sí/no.     - Altavoz: todo el sonido sí/no.
-- Copa: tu ranking.     - ?: reglas.     - Flecha: nueva partida.     - X roja: cerrar.
+- Copa: tu ranking.     - ?: reglas.     - Engranaje: ajustes.
+- Flecha: nueva partida.     - X roja: cerrar.
+
+AJUSTES (engranaje)
+- Idioma: Automático (el de la radio) o uno de 15: español, inglés, francés, alemán,
+  checo, esloveno, danés, turco, italiano, polaco, sueco, griego, ruso, portugués y
+  neerlandés. Las voces y frases de los rivales siempre son en español.
+- Tu nombre: sale en el marcador en vez de "Tú". Se escribe con el teclado en pantalla,
+  que tiene 13 distribuciones (toca el globo para cambiarla) y #+= para los símbolos.
+- Pitido al tocar: el pitido de la radio en cada toque (necesita api5020_guinote.dll).
+Todo se guarda en Guinote.ini (idioma=, nombre=, teclado=, pitido_al_tocar=).
 
 La partida a medias y el ranking se guardan solos en Guinote.dat (junto al .exe).
 El volumen se cambia en Guinote.ini.
@@ -32,7 +42,7 @@ tienes en la radio) junto a Guinote.exe con el nombre api5020_guinote.dll.
 Al abrir, el juego pone la radio en la fuente multimedia y quita el silencio,
 y al salir vuelve a la fuente que había. Todo lo que hace lo apunta en
 Guinote-api5020.txt (si no suena, mándame ese archivo y Guinote-audio.txt).
-La clave de la librería ya va dentro de Guinote.exe. Con api5020=0 en
+La clave de la librería va dentro de Guinote.exe (nunca en el ini). Con api5020=0 en
 Guinote.ini no se usa la librería.
 
 Si sigue sin oírse:

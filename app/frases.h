@@ -7,7 +7,6 @@ enum { EV_HELLO, EV_THINK, EV_WIN, EV_BIGWIN, EV_CUT, EV_LOSE, EV_BIGLOSE, EV_TR
 static const char *EV_NOMBRE[NEVENTOS] = { "hello", "think", "win", "bigWin", "cut", "lose", "bigLose", "trumped", "zero", "twenty", "forty", "youSing", "swap", "arrastre", "last", "lastLost", "vueltas", "endWin", "endLose", "hurry", "buenas", "playerBuenas", "streak" };
 static const char *RIVAL_ID[NRIVALES] = { "julian", "vera", "dario" };
 static const char *RIVAL_NOMBRE[NRIVALES] = { "Julián", "Vera", "Darío" };
-static const char *RIVAL_PAPEL[NRIVALES] = { "Veterano de sobremesa", "Jugadora de póker", "Gitano y aficionado al guiñote" };
 static const char *RIVAL_INICIAL[NRIVALES] = { "J", "V", "D" };
 static const char *FRASES[NRIVALES][NEVENTOS][MAXFRASES] = {
   { /* julian */

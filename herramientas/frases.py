@@ -26,7 +26,6 @@ def main():
     h.append("static const char *EV_NOMBRE[NEVENTOS] = { " + ", ".join('"%s"' % e for e in EVENTOS) + " };")
     h.append("static const char *RIVAL_ID[NRIVALES] = { " + ", ".join('"%s"' % r["id"] for r in datos) + " };")
     h.append("static const char *RIVAL_NOMBRE[NRIVALES] = { " + ", ".join(cadena(r["name"]) for r in datos) + " };")
-    h.append("static const char *RIVAL_PAPEL[NRIVALES] = { " + ", ".join(cadena(r["role"]) for r in datos) + " };")
     h.append("static const char *RIVAL_INICIAL[NRIVALES] = { " + ", ".join(cadena(r["initial"]) for r in datos) + " };")
     h.append("static const char *FRASES[NRIVALES][NEVENTOS][MAXFRASES] = {")
     for r in datos:

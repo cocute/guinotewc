@@ -5,8 +5,14 @@ set -e
 P="$1"; OUT="${2:-capturas}"
 mkdir -p "$OUT"
 n=1
-for e in inicio juego cante cambio arrastre vueltas victoria derrota reglas ranking abandonar; do
+for e in inicio juego cante cambio arrastre vueltas victoria derrota reglas ranking abandonar ajustes teclado teclado-idiomas; do
   "$P" 800 480 "$OUT/$n-$e.png" "$e" 7
   echo "captura $n-$e"
+  n=$((n + 1))
+done
+# la misma partida en otros idiomas
+for l in en de ru; do
+  IDIOMA=$l "$P" 800 480 "$OUT/$n-juego-$l.png" juego 7
+  echo "captura $n-juego-$l"
   n=$((n + 1))
 done

@@ -41,6 +41,7 @@ typedef unsigned long DWORD;
 #endif
 
 #include "frases.h"
+#include "textos.h"
 
 #define PI 3.14159265358979
 
@@ -68,7 +69,6 @@ typedef unsigned long DWORD;
 static const char *PALO_NOMBRE[4] = { "Oros", "Copas", "Espadas", "Bastos" };
 static const COLORREF PALO_COLOR[4] = { RGB(193, 138, 22), RGB(164, 45, 45), RGB(64, 107, 122), RGB(81, 119, 58) };
 static const char *RANGO_NOMBRE[10] = { "As", "Dos", "Tres", "Cuatro", "Cinco", "Seis", "Siete", "Sota", "Caballo", "Rey" };
-static const char *RANGO_MINUS[10] = { "as", "dos", "tres", "cuatro", "cinco", "seis", "siete", "sota", "caballo", "rey" };
 
 /* ======================= cadenas UTF-8 ======================= */
 
@@ -84,6 +84,33 @@ static void catInt(char *d, int v)
     *d = 0;
 }
 /* número de letras (no de bytes) de un texto UTF-8 */
+/* rellena los huecos {1} {2} {3} de una plantilla de textos.h */
+static void txf(char *d, const char *p, const char *a, const char *b, const char *c)
+{
+    while (*p) {
+        if (p[0] == '{' && p[1] >= '1' && p[1] <= '3' && p[2] == '}') {
+            const char *v = p[1] == '1' ? a : p[1] == '2' ? b : c;
+            if (v) { strcpy(d, v); d += strlen(d); }
+            p += 3;
+        } else *d++ = *p++;
+    }
+    *d = 0;
+}
+/* número como texto (4 huecos que se van turnando) */
+static const char *num(int v)
+{
+    static char b[4][16];
+    static int k = 0;
+    k = (k + 1) & 3; b[k][0] = 0; catInt(b[k], v);
+    return b[k];
+}
+#define PALO_TX(p) (TXT[g_ui][TX_PALO1 + (p)])
+#define RANGO_TX(i) (TXT[g_ui][TX_RANGO1 + (i)])
+#define PAPEL_TX(r) (TXT[g_ui][TX_PAPEL1 + (r)])
+static char g_nombre[64] = "";   /* nombre del jugador (Ajustes); vacío = "Tú" */
+static const char *nombreYo(void) { return g_nombre[0] ? g_nombre : TX(TU); }
+static const char *mas(int p) { static char b[60]; txf(b, TX(MAS_TANTOS), num(p), 0, 0); return b; }
+static void nCartas(char *d, int n) { if (n == 1) strcpy(d, TX(UNA_CARTA)); else txf(d, TX(N_CARTAS), num(n), 0, 0); }
 static int letras(const char *s) { int n = 0; while (*s) { if ((*s & 0xC0) != 0x80) n++; s++; } return n; }
 
 /* ======================= capa de dibujo ======================= */
@@ -283,6 +310,12 @@ static void d_text(int x, int y, int w, int h, const char *s, int alto, int negr
     if (w <= 0 || !*s) return;
     if (n > 390) n = 390;
     if (d_medirN(s, n, alto, negrita) <= w) { memcpy(t, s, n); t[n] = 0; d_text1(x, y, w, h, t, alto, negrita, c, al); return; }
+    {   /* no cabe: primero se encoge la letra (hasta un 75 %) */
+        int a2;
+        for (a2 = alto - 1; a2 * 4 >= alto * 3; a2--)
+            if (d_medirN(s, n, a2, negrita) <= w) { memcpy(t, s, n); t[n] = 0; d_text1(x, y, w, h, t, a2, negrita, c, al); return; }
+        alto = alto * 3 / 4;
+    }
     lo = 0; hi = n;
     while (lo < hi) {
         int m = (lo + hi + 1) / 2;
@@ -605,7 +638,7 @@ static const char *lineaRival(void) { return FRASES[E.rival][E.evento][E.frase];
 
 /* ======================= estado de la pantalla ======================= */
 
-enum { OV_NADA, OV_RESULTADO, OV_REGLAS, OV_RANKING, OV_ABANDONAR, OV_BORRAR };
+enum { OV_NADA, OV_RESULTADO, OV_REGLAS, OV_RANKING, OV_ABANDONAR, OV_BORRAR, OV_AJUSTES };
 enum { IC_TROFEO, IC_PLUMA, IC_VUELTAS };
 static int g_sucio = 1;
 static char g_msg1[160], g_msg2[200];
@@ -953,10 +986,9 @@ static void rankRecord(int win, int you, int them, int abandoned)
 }
 static void rankSummary(char *t)
 {
-    strcpy(t, "Tu ranking: "); catInt(t, g_rank.wins); cat(t, g_rank.wins == 1 ? " ganada · " : " ganadas · ");
-    catInt(t, g_rank.losses); cat(t, g_rank.losses == 1 ? " perdida" : " perdidas");
-    if (g_rank.streak > 1) { cat(t, " · racha de "); catInt(t, g_rank.streak); cat(t, " victorias"); }
-    else if (g_rank.streak < -1) { cat(t, " · "); catInt(t, -g_rank.streak); cat(t, " derrotas seguidas"); }
+    txf(t, TX(RANK_RESUMEN), num(g_rank.wins), num(g_rank.losses), 0);
+    if (g_rank.streak > 1) { cat(t, " · "); txf(t + strlen(t), TX(RACHA_V), num(g_rank.streak), 0, 0); }
+    else if (g_rank.streak < -1) { cat(t, " · "); txf(t + strlen(t), TX(RACHA_D), num(-g_rank.streak), 0, 0); }
 }
 
 /* ======================= reacciones del rival ======================= */
@@ -1086,7 +1118,7 @@ static void newGame(int speak)
     g_hayPartida = 1;
     dealHand();
     reactRival(EV_HELLO, speak, 1);
-    setMessage("Tu turno", "Partida a 101 · elige una carta", 0);
+    setMessage(TX(TU_TURNO), TX(ELIGE_CARTA), 0);
     refresca();
 }
 
@@ -1101,10 +1133,10 @@ static void startNextHand(void)
     dealHand();
     refresca();
     if (E.turno == EL) {
-        strcpy(t, "De vueltas · sale "); cat(t, RIVAL_NOMBRE[E.rival]);
-        setMessage(t, "Gana quien llegue antes a 101", 0);
+        txf(t, TX(DV_SALE), RIVAL_NOMBRE[E.rival], 0, 0);
+        setMessage(t, TX(GANA_ANTES), 0);
         later(cpuPlay, 0, 1100);
-    } else setMessage("De vueltas · sales tú", "Gana quien llegue antes a 101", 0);
+    } else setMessage(TX(DV_SALES), TX(GANA_ANTES), 0);
 }
 
 static void resolveTrick(int a);
@@ -1113,7 +1145,7 @@ static void playCard(int who, int card)
     int legal[8], nl, i, x0, y0, x1, y1;
     if (E.busy || E.ended || E.turno != who) return;
     nl = legalCards(who, legal);
-    if (!tiene(legal, nl, card)) { toast("En arrastre debes asistir, montar o fallar si puedes."); return; }
+    if (!tiene(legal, nl, card)) { toast(TX(ERR_ARRASTRE)); return; }
     /* animación: de la mano al hueco de la mesa */
     if (who == YO) {
         int orden[8], n = manoOrdenada(orden);
@@ -1131,7 +1163,7 @@ static void playCard(int who, int card)
     efecto(EF_CARD, 0);
     if (E.nmesa == 2) {
         E.busy = 1;
-        setMessage("Baza en juego", "", 0);
+        setMessage(TX(BAZA_EN_JUEGO), "", 0);
         later(resolveTrick, 0, 800);
     } else {
         E.turno = OTRO(who);
@@ -1140,10 +1172,10 @@ static void playCard(int who, int card)
             char t[100];
             g_gesto = G_THINK; g_gestoT = ahora();
             if (E.trick > 1 && E.trick - E.lastSpoke > 2 && azar01() < (tough ? 0.3 : 0.08)) reactRival(EV_THINK, 1, 1);
-            strcpy(t, "Turno de "); cat(t, RIVAL_NOMBRE[E.rival]);
-            setMessage(t, "Pensando…", 0);
+            txf(t, TX(TURNO_DE), RIVAL_NOMBRE[E.rival], 0, 0);
+            setMessage(t, TX(PENSANDO), 0);
             later(cpuPlay, 0, tough ? 950 : 650);
-        } else setMessage("Tu turno", "Responde a la carta", 0);
+        } else setMessage(TX(TU_TURNO), TX(RESPONDE), 0);
     }
     refresca();
 }
@@ -1218,8 +1250,8 @@ static void resolveTrick(int a)
     rivalWins = winner == EL;
     aboutToSing = rivalWins && !lastTrick && (eligibleCantes(EL) || canSwapAfterTrick(EL));
     reactToTrick(winner, points, lastTrick, aboutToSing);
-    if (rivalWins) { strcpy(t, "Baza para "); cat(t, RIVAL_NOMBRE[E.rival]); } else strcpy(t, "Baza para ti");
-    if (points) { strcpy(u, "+"); catInt(u, points); cat(u, " tantos"); } else strcpy(u, "Sin tantos");
+    if (rivalWins) txf(t, TX(BAZA_PARA), RIVAL_NOMBRE[E.rival], 0, 0); else strcpy(t, TX(BAZA_TI));
+    if (points) strcpy(u, mas(points)); else strcpy(u, TX(SIN_TANTOS));
     setMessage(t, u, 0);
     refresca();
     if (reachedTarget(winner)) { later(finishOut, winner, 1100); return; }
@@ -1242,8 +1274,8 @@ static void swapSeven(int who)
     E.triunfo = seven;
     efecto(EF_SWAP, 0);
     if (who == EL) reactRival(EV_SWAP, 1, 2);
-    if (who == YO) strcpy(t, "Cambias el siete"); else { strcpy(t, RIVAL_NOMBRE[E.rival]); cat(t, " cambia el siete"); }
-    strcpy(u, who == YO ? "Te llevas " : "Se lleva "); cat(u, RANGO_MINUS[IDX(taken)]); cat(u, " de triunfo");
+    if (who == YO) strcpy(t, TX(CAMBIAS_7)); else txf(t, TX(CAMBIA_7), RIVAL_NOMBRE[E.rival], 0, 0);
+    txf(u, who == YO ? TX(TE_LLEVAS) : TX(SE_LLEVA), RANGO_TX(IDX(taken)), 0, 0);
     setMessage(t, u, 1);
     refresca();
 }
@@ -1282,8 +1314,8 @@ static void checkCante(int who)
             addPoints(EL, points);
             efecto(points == 40 ? EF_FORTY : EF_TWENTY, 0);
             reactRival(points == 40 ? EV_FORTY : EV_TWENTY, 1, 3);
-            strcpy(t, "¡"); cat(t, RIVAL_NOMBRE[E.rival]); cat(t, " canta las "); catInt(t, points); cat(t, "!");
-            if (suit == E.paloTriunfo) strcpy(u, "Rey y Sota de triunfo"); else { strcpy(u, "Rey y Sota de "); cat(u, PALO_NOMBRE[suit]); }
+            txf(t, TX(CANTA_N), RIVAL_NOMBRE[E.rival], num(points), 0);
+            if (suit == E.paloTriunfo) strcpy(u, TX(REY_SOTA_TRIUNFO)); else txf(u, TX(REY_SOTA_DE), PALO_TX(suit), 0, 0);
             setMessage(t, u, 1);
             refresca();
             if (reachedTarget(EL)) { later(finishOut, EL, 1600); return; }
@@ -1301,8 +1333,8 @@ static void showOptions(int who, int possibleMask, int swap)
     E.pendingWinner = YO;
     E.pendingSwap = swap;
     E.npending = listaCantes(possibleMask, E.pendingPossible);
-    setMessage(E.npending ? "¡Puedes cantar!" : "Puedes cambiar el siete",
-               swap ? "Has ganado la baza: puedes cambiarlo antes de robar" : "Has ganado la baza", 0);
+    setMessage(E.npending ? TX(PUEDES_CANTAR) : TX(PUEDES_CAMBIAR),
+               swap ? TX(GANASTE_CAMBIA) : TX(GANASTE), 0);
     refresca();
 }
 
@@ -1327,8 +1359,8 @@ static void singCante(int suit)
     hideCanteOptions();
     efecto(points == 40 ? EF_FORTY : EF_TWENTY, 0);
     reactRival(EV_YOUSING, azar01() < 0.85, 2);
-    strcpy(t, "¡Cantas las "); catInt(t, points); cat(t, "!");
-    if (suit == E.paloTriunfo) strcpy(u, "Rey y Sota de triunfo"); else { strcpy(u, "Rey y Sota de "); cat(u, PALO_NOMBRE[suit]); }
+    txf(t, TX(CANTAS_N), num(points), 0, 0);
+    if (suit == E.paloTriunfo) strcpy(u, TX(REY_SOTA_TRIUNFO)); else txf(u, TX(REY_SOTA_DE), PALO_TX(suit), 0, 0);
     setMessage(t, u, 1);
     refresca();
     if (reachedTarget(YO)) { later(finishOut, YO, 1600); return; }
@@ -1361,13 +1393,13 @@ static void roba(int winner)
         drawOne(winner);
         drawOne(OTRO(winner));
         efecto(EF_DRAW, 0);
-        if (winner == YO) setMessage("Robando cartas", "Robas primero", 0);
-        else { strcpy(t, "Roba primero "); cat(t, RIVAL_NOMBRE[E.rival]); setMessage("Robando cartas", t, 0); }
+        if (winner == YO) setMessage(TX(ROBANDO), TX(ROBAS_PRIMERO), 0);
+        else { txf(t, TX(ROBA_PRIMERO), RIVAL_NOMBRE[E.rival], 0, 0); setMessage(TX(ROBANDO), t, 0); }
         if (!E.nmazo && E.triunfo < 0 && !E.arrastreAnnounced) {
             E.arrastreAnnounced = 1;
             efecto(EF_ARRASTRE, 0.35);
             reactRival(EV_ARRASTRE, 1, 2);
-            toast("¡Arrastre! Ahora hay que asistir y montar");
+            toast(TX(ARRASTRE_YA));
         }
     }
     if (!E.n[YO] && !E.n[EL]) {
@@ -1376,8 +1408,8 @@ static void roba(int winner)
         addPoints(winner, 10);
         E.lastTrickPoints += 10;
         reactRival(winner == EL ? EV_LAST : EV_LASTLOST, 1, 2);
-        if (winner == EL) { strcpy(t, "Diez de últimas para "); cat(t, RIVAL_NOMBRE[E.rival]); setMessage(t, "+10 tantos", 0); }
-        else setMessage("¡Diez de últimas para ti!", "+10 tantos", 0);
+        if (winner == EL) { txf(t, TX(DIEZ_DE), RIVAL_NOMBRE[E.rival], 0, 0); setMessage(t, mas(10), 0); }
+        else setMessage(TX(DIEZ_TI), mas(10), 0);
         refresca();
         later(endHand, 0, 1300);
         return;
@@ -1401,11 +1433,11 @@ static void sigueTurno(int winner)
     E.busy = 0;
     E.turno = winner;
     if (winner == EL) {
-        strcpy(t, "Turno de "); cat(t, RIVAL_NOMBRE[E.rival]);
-        setMessage(t, "Pensando…", 0);
+        txf(t, TX(TURNO_DE), RIVAL_NOMBRE[E.rival], 0, 0);
+        setMessage(t, TX(PENSANDO), 0);
         cpuPlay(0);
     } else {
-        setMessage("Tu turno", "Abre la siguiente baza", 0);
+        setMessage(TX(TU_TURNO), TX(ABRE_BAZA), 0);
         refresca();
     }
 }
@@ -1427,13 +1459,12 @@ static void endHand(int a)
     reactRival(EV_VUELTAS, 1, 2);
     efecto(EF_VUELTAS, 0);
     g_resIcono = IC_VUELTAS;
-    strcpy(g_resTitulo, "¡De vueltas!");
+    strcpy(g_resTitulo, TX(RES_VUELTAS));
     g_resFinal[YO] = player; g_resFinal[EL] = cpu;
-    strcpy(g_resTexto, "Nadie llega a 101. Se juega otra mano conservando los tantos: "
-                       "el primero que llegue a 101 se va y gana. ");
+    strcpy(g_resTexto, TX(RES_VUELTAS_TXT)); cat(g_resTexto, " ");
     cat(g_resTexto, RIVAL_NOMBRE[E.rival]); cat(g_resTexto, ": «"); cat(g_resTexto, lineaRival()); cat(g_resTexto, "»");
     g_resRecord[0] = 0;
-    strcpy(g_resBoton, "Jugar de vueltas");
+    strcpy(g_resBoton, TX(JUGAR_VUELTAS));
     g_ov = OV_RESULTADO;
     g_sucio = 1;
 }
@@ -1448,7 +1479,7 @@ static void finishMatch(int winner, int reason)
     E.ended = 1; E.matchOver = 1; E.busy = 1;
     hideCanteOptions();
     g_resIcono = win ? IC_TROFEO : IC_PLUMA;
-    if (win) strcpy(g_resTitulo, "¡Partida para ti!"); else { strcpy(g_resTitulo, "Partida para "); cat(g_resTitulo, nom); }
+    if (win) strcpy(g_resTitulo, TX(PARTIDA_TI)); else txf(g_resTitulo, TX(PARTIDA_PARA), nom, 0, 0);
     g_resFinal[YO] = player; g_resFinal[EL] = cpu;
     reactRival(win ? EV_ENDLOSE : EV_ENDWIN, 1, 2);
     efecto(win ? EF_FANFARE : EF_SAD, 0);
@@ -1457,15 +1488,15 @@ static void finishMatch(int winner, int reason)
     g_fx = win ? 1 : 2; g_fxT = ahora();
     g_resTexto[0] = 0;
     if (reason == 0) {
-        if (win) cat(g_resTexto, "Llegas a 101 de vueltas y te vas.");
-        else { cat(g_resTexto, nom); cat(g_resTexto, " llega a 101 de vueltas y se va."); }
-    } else if (reason == 1) cat(g_resTexto, "Empate por encima de 101: decide la última baza.");
-    else if (E.vueltas) cat(g_resTexto, "Se cierra la partida de vueltas.");
-    else if (win) cat(g_resTexto, "Ganas en buenas, sin necesidad de vueltas.");
-    else { cat(g_resTexto, nom); cat(g_resTexto, " gana en buenas, sin necesidad de vueltas."); }
+        if (win) cat(g_resTexto, TX(LLEGAS_VUELTAS));
+        else txf(g_resTexto + strlen(g_resTexto), TX(LLEGA_VUELTAS), nom, 0, 0);
+    } else if (reason == 1) cat(g_resTexto, TX(EMPATE_101));
+    else if (E.vueltas) cat(g_resTexto, TX(SE_CIERRA));
+    else if (win) cat(g_resTexto, TX(GANAS_BUENAS));
+    else txf(g_resTexto + strlen(g_resTexto), TX(GANA_BUENAS), nom, 0, 0);
     cat(g_resTexto, " "); cat(g_resTexto, nom); cat(g_resTexto, ": «"); cat(g_resTexto, lineaRival()); cat(g_resTexto, "»");
     rankSummary(g_resRecord);
-    strcpy(g_resBoton, "Nueva partida");
+    strcpy(g_resBoton, TX(NUEVA_PARTIDA));
     g_ov = OV_RESULTADO;
     g_sucio = 1;
 }
@@ -1483,8 +1514,7 @@ static void notifyPairs(void)
     if (fresh & (1 << E.paloTriunfo)) suit = E.paloTriunfo;
     else for (s = 0; s < 4; s++) if (fresh & (1 << s)) { suit = s; break; }
     points = cantePoints(suit);
-    strcpy(t, "Tienes las "); catInt(t, points); cat(t, " en "); cat(t, points == 40 ? "triunfo" : PALO_NOMBRE[suit]);
-    cat(t, ": gana una baza para cantarlas");
+    txf(t, TX(TIENES_CANTE), num(points), points == 40 ? TX(TRIUNFO_MIN) : PALO_TX(suit), 0);
     toast(t);
 }
 
@@ -1642,7 +1672,7 @@ static int cargaDatos(void)
         E.hand--;
         E.leader = OTRO(E.leader);
         startNextHand();
-        toast("Partida recuperada");
+        toast(TX(PARTIDA_RECUPERADA));
         return 1;
     }
     valores(t, "p_tantosmano", E.handScores, 2, 0);
@@ -1678,7 +1708,7 @@ static int cargaDatos(void)
     }
     g_ov = OV_NADA;
     hideCanteOptions();
-    setMessage("Partida recuperada", E.nmesa ? "Responde a la carta" : "Tu turno", 0);
+    setMessage(TX(PARTIDA_RECUPERADA), E.nmesa ? TX(RESPONDE) : TX(TU_TURNO), 0);
     refresca();
     return 1;
 }
@@ -1973,7 +2003,7 @@ static void audioArranca(void)
                 logAudio("No se pudo abrir el audio con ningún formato.\r\n", -99999);
                 escribeArchivo("Guinote-audio.txt", g_audioLog, (int)strlen(g_audioLog));
                 g_audioLogHecho = 1;
-                toast("Sin sonido: la radio no deja abrir el audio (detalles en Guinote-audio.txt)");
+                toast(TX(SIN_SONIDO));
             }
             return;
         }
@@ -2220,13 +2250,14 @@ static int fechaHoy(void)
 
 /* ======================= pantalla ======================= */
 
-enum { B_VOZ = 1, B_SONIDO, B_RANKING, B_REGLAS, B_NUEVA, B_SALIR, B_CARTA = 20, B_OPC = 30,
-       B_OK = 50, B_SI, B_NO, B_BORRAR };
+enum { B_VOZ = 1, B_SONIDO, B_RANKING, B_REGLAS, B_AJUSTES, B_NUEVA, B_SALIR, B_CARTA = 20, B_OPC = 30,
+       B_OK = 50, B_SI, B_NO, B_BORRAR, B_NOMBRE, B_PITIDO, B_OCULTAR, B_TEC_IDIOMA, B_TEC_SIM, B_ESPACIO, B_LISTO_TEC,
+       B_IDIOMA0 = 70, B_IDI = 90, B_TECLA = 110 };
 typedef struct { int x, y, w, h, id; } BOTON;
-static BOTON g_bot[40];
+static BOTON g_bot[120];
 static int g_nbot = 0, g_botPulsado = 0;
 static void boton(int x, int y, int w, int h, int id)
-{ if (g_nbot < 40) { g_bot[g_nbot].x = x; g_bot[g_nbot].y = y; g_bot[g_nbot].w = w; g_bot[g_nbot].h = h; g_bot[g_nbot].id = id; g_nbot++; } }
+{ if (g_nbot < 120) { g_bot[g_nbot].x = x; g_bot[g_nbot].y = y; g_bot[g_nbot].w = w; g_bot[g_nbot].h = h; g_bot[g_nbot].id = id; g_nbot++; } }
 static int botonEn(int x, int y)
 {
     int i;
@@ -2427,9 +2458,402 @@ static void boton_pinta(int x, int y, int w, int h, int id, const char *t, int p
     boton(x, y, w, h, id);
 }
 
+
+/* ======================= ajustes: idioma, nombre, teclado y pitido ======================= */
+/* El teclado en pantalla es el de ArchivosCE / Podcast CE (13 distribuciones).
+   En las filas: \x01 mayúsculas, \x02 tilde (circunflejo en francés, tonos en griego), \x03 háček (checo) */
+typedef unsigned short W16;
+enum { T_ES, T_EN, T_FR, T_DE, T_CS, T_SL, T_DA, T_TR, T_IT, T_PL, T_SV, T_EL, T_RU, NTECLADOS };
+static const W16 *TEC_SIM[3] = { u"!\"#$%&/()=?", u":;\\'@*+<>[]", u"-_.,\u00BF\u00A1{}|~\u20AC" };
+static const W16 *TEC_IDIOMAS[NTECLADOS][4] = {
+    { u"1234567890\x08", u"qwertyuiop-", u"asdfghjkl\u00F1_", u"\x01zxcvbnm,.\x02" },
+    { u"1234567890\x08", u"qwertyuiop-", u"asdfghjkl'_", u"\x01zxcvbnm,.;" },
+    { u"1234567890\x08", u"azertyuiop\u00E9", u"qsdfghjklm\u00E8", u"\x01wxcvbn\u00E0\u00E7\u00F9\x02" },
+    { u"1234567890\x08", u"qwertzuiop\u00FC", u"asdfghjkl\u00F6\u00E4", u"\x01yxcvbnm\u00DF,." },
+    { u"1234567890\x08", u"qwertzuiop\u00FA", u"asdfghjkl\u016F\x03", u"\x01yxcvbnm,.\x02" },
+    { u"1234567890\x08", u"qwertzuiop\u0161", u"asdfghjkl\u010D\u017E", u"\x01yxcvbnm,.-" },
+    { u"1234567890\x08", u"qwertyuiop\u00E5", u"asdfghjkl\u00E6\u00F8", u"\x01zxcvbnm,.-" },
+    { u"1234567890\x08", u"qwertyu\u0131op\u011F", u"asdfghjkl\u015Fi", u"\x01zxcvbnm\u00F6\u00E7\u00FC" },
+    { u"1234567890\x08", u"qwertyuiop\u00E8", u"asdfghjkl\u00F2\u00E0", u"\x01zxcvbnm\u00EC\u00F9\x02" },
+    { u"1234567890\x08", u"qwertyuiop\u0119", u"asdfghjkl\u0142\u0105", u"\x01zxcvbnm\u017C,\x02" },
+    { u"1234567890\x08", u"qwertyuiop\u00E5", u"asdfghjkl\u00F6\u00E4", u"\x01zxcvbnm,.-" },
+    { u"1234567890\x08", u";\u03C2\u03B5\u03C1\u03C4\u03C5\u03B8\u03B9\u03BF\u03C0-", u"\u03B1\u03C3\u03B4\u03C6\u03B3\u03B7\u03BE\u03BA\u03BB'_", u"\x01\u03B6\u03C7\u03C8\u03C9\u03B2\u03BD\u03BC,.\x02" },
+    { u"1234567890\x08", u"\u0439\u0446\u0443\u043A\u0435\u043D\u0433\u0448\u0449\u0437\u0445", u"\u0444\u044B\u0432\u0430\u043F\u0440\u043E\u043B\u0434\u0436\u044D", u"\x01\u044F\u0447\u0441\u043C\u0438\u0442\u044C\u0431\u044E\u044A" }
+};
+static const W16 *TEC_TECLA[NTECLADOS] = { u"ES", u"EN", u"FR", u"DE", u"CS", u"SL", u"DA", u"TR", u"IT", u"PL", u"SV", u"\u0395\u039B", u"\u0420\u0423" };
+static int g_idioma = -1, g_uiAuto = U_ES, g_tecIni = -1, g_pitido = 1;   /* -1: automático */
+static int g_tec = 0, g_mayus = 0, g_acento = 0, g_simbolos = 0, g_eligeTec = 0, g_editando = 0;
+static W16 g_ed[24];
+static int g_ned = 0;
+#define MAX_NOMBRE 18
+static void iniPon(const char *clave, const char *valor);   /* guarda un ajuste en Guinote.ini */
+static void panel(int x, int y, int w, int h);
+
+static int tecladoDeIdioma(int u) { return u < NTECLADOS ? u : u == U_PT ? T_ES : T_EN; }
+static void aplicaIdioma(void)
+{
+    g_ui = g_idioma >= 0 && g_idioma < NIDIOMAS_UI ? g_idioma : g_uiAuto;
+    g_tec = g_tecIni >= 0 && g_tecIni < NTECLADOS ? g_tecIni : tecladoDeIdioma(g_ui);
+}
+static int idiomaDeCodigo(const char *v)
+{
+    int k;
+    for (k = 0; k < NIDIOMAS_UI; k++) if (!strncmp(v, IDIOMA_UI_COD[k], 2) && (v[2] == 0 || v[2] == ' ' || v[2] == '\r')) return k;
+    return -1;
+}
+
+/* UTF-16 <-> UTF-8 (solo el plano básico, que es lo que tiene el teclado) */
+static void w8(const W16 *s, int n, char *d)
+{
+    int i;
+    for (i = 0; i < n && s[i]; i++) {
+        unsigned c = s[i];
+        if (c < 0x80) *d++ = (char)c;
+        else if (c < 0x800) { *d++ = (char)(0xC0 | (c >> 6)); *d++ = (char)(0x80 | (c & 63)); }
+        else { *d++ = (char)(0xE0 | (c >> 12)); *d++ = (char)(0x80 | ((c >> 6) & 63)); *d++ = (char)(0x80 | (c & 63)); }
+    }
+    *d = 0;
+}
+static int a16(const char *s, W16 *d, int max)
+{
+    const unsigned char *p = (const unsigned char *)s;
+    int n = 0;
+    while (*p && n < max) {
+        unsigned c = *p++;
+        if (c >= 0xE0 && p[0] && p[1]) { c = ((c & 15) << 12) | ((p[0] & 63) << 6) | (p[1] & 63); p += 2; }
+        else if (c >= 0xC0 && p[0]) { c = ((c & 31) << 6) | (p[0] & 63); p++; }
+        d[n++] = (W16)c;
+    }
+    return n;
+}
+
+static const W16 *filaTec(int f) { return (g_simbolos && f > 0) ? TEC_SIM[f - 1] : TEC_IDIOMAS[g_tec][f]; }
+static int largo16(const W16 *s) { int n = 0; while (s[n]) n++; return n; }
+
+/* mayúscula de una letra latina, griega o cirílica */
+static W16 mayusc(W16 c)
+{
+    if (c >= 'a' && c <= 'z') return (W16)(c - 32);
+    if (c >= 0xE0 && c <= 0xFE && c != 0xF7) return (W16)(c - 32);
+    if (c == 0x3C2) return 0x3A3;                                   /* sigma final */
+    if (c >= 0x3B1 && c <= 0x3C9) return (W16)(c - 0x20);
+    switch (c) {                                                    /* griego con tilde */
+    case 0x3AC: return 0x386; case 0x3AD: return 0x388; case 0x3AE: return 0x389; case 0x3AF: return 0x38A;
+    case 0x3CC: return 0x38C; case 0x3CD: return 0x38E; case 0x3CE: return 0x38F;
+    }
+    if (c >= 0x430 && c <= 0x44F) return (W16)(c - 0x20);
+    if (c >= 0x450 && c <= 0x45F) return (W16)(c - 0x50);
+    if (c == 0x131) return 'I';                                     /* i sin punto (turco) */
+    if (((c >= 0x100 && c <= 0x137) || (c >= 0x14A && c <= 0x177)) && (c & 1)) return (W16)(c - 1);
+    if (((c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E)) && !(c & 1)) return (W16)(c - 1);
+    return c;
+}
+static W16 mayuscT(W16 c) { return (g_tec == T_TR && c == 'i') ? 0x130 : mayusc(c); }
+
+/* qué acento pone la tecla muerta k (2 o 3): 1 tilde, 2 tonos, 3 circunflejo, 4 háček */
+static int tipoAcento(int k)
+{
+    if (k == 3) return 4;
+    if (g_tec == T_EL) return 2;
+    if (g_tec == T_FR) return 3;
+    return 1;
+}
+static W16 simboloAcento(int k)
+{
+    switch (tipoAcento(k)) { case 2: return 0x384; case 3: return '^'; case 4: return 0x2C7; }
+    return 0xB4;
+}
+static W16 conAcento(W16 c, int tipo)
+{
+    if (tipo == 3) switch (c) {                                     /* circunflejo */
+    case 'a': return 0xE2; case 'e': return 0xEA; case 'i': return 0xEE; case 'o': return 0xF4; case 'u': return 0xFB;
+    case 'A': return 0xC2; case 'E': return 0xCA; case 'I': return 0xCE; case 'O': return 0xD4; case 'U': return 0xDB;
+    default: return c;
+    }
+    if (tipo == 4) switch (c) {                                     /* háček */
+    case 'c': return 0x10D; case 'd': return 0x10F; case 'e': return 0x11B; case 'n': return 0x148; case 'r': return 0x159;
+    case 's': return 0x161; case 't': return 0x165; case 'z': return 0x17E;
+    case 'C': return 0x10C; case 'D': return 0x10E; case 'E': return 0x11A; case 'N': return 0x147; case 'R': return 0x158;
+    case 'S': return 0x160; case 'T': return 0x164; case 'Z': return 0x17D;
+    default: return c;
+    }
+    if (tipo == 2) switch (c) {                                     /* tonos del griego */
+    case 0x3B1: return 0x3AC; case 0x3B5: return 0x3AD; case 0x3B7: return 0x3AE; case 0x3B9: return 0x3AF;
+    case 0x3BF: return 0x3CC; case 0x3C5: return 0x3CD; case 0x3C9: return 0x3CE;
+    case 0x391: return 0x386; case 0x395: return 0x388; case 0x397: return 0x389; case 0x399: return 0x38A;
+    case 0x39F: return 0x38C; case 0x3A5: return 0x38E; case 0x3A9: return 0x38F;
+    }
+    switch (c) {
+    case 'a': return 0xE1; case 'e': return 0xE9; case 'i': return 0xED; case 'o': return 0xF3; case 'u': return 0xFA;
+    case 'A': return 0xC1; case 'E': return 0xC9; case 'I': return 0xCD; case 'O': return 0xD3; case 'U': return 0xDA;
+    case 'y': return 0xFD; case 'Y': return 0xDD;
+    case 'c': return 0x107; case 'C': return 0x106; case 'n': return 0x144; case 'N': return 0x143;   /* polaco */
+    case 's': return 0x15B; case 'S': return 0x15A; case 'z': return 0x17A; case 'Z': return 0x179;
+    }
+    return c;
+}
+
+/* tecla de las 4 filas pulsada -> carácter a escribir (0 si era mayúsculas o acento) */
+static W16 teclaPulsada(int id)
+{
+    int f = (id - B_TECLA) / 11, c = (id - B_TECLA) % 11;
+    const W16 *fila;
+    W16 k;
+    if (f < 0 || f > 3) return 0;
+    fila = filaTec(f);
+    if (c >= largo16(fila)) return 0;
+    k = fila[c];
+    if (k == 1) { g_mayus = !g_mayus; return 0; }
+    if (k == 2 || k == 3) { g_acento = g_acento == k ? 0 : k; return 0; }
+    if (k == 8) return k;
+    if (g_mayus && mayuscT(k) != k) { k = mayuscT(k); g_mayus = 0; }
+    if (g_acento) { k = conAcento(k, tipoAcento(g_acento)); g_acento = 0; }
+    return k;
+}
+
+static void ico_globo(int cx, int cy, int r, COLORREF c, COLORREF fondo)
+{
+    int g = r / 5 > 1 ? r / 5 : 1;
+    d_ring(cx, cy, r, g, c);
+    d_ellipse(cx - r / 3, cy - r, r * 2 / 3, r * 2, fondo);
+    d_ring(cx, cy, r, g, c);
+    d_line(cx - r / 3, cy - r + 2, cx - r / 3, cy + r - 2, 1, c);
+    d_line(cx + r / 3, cy - r + 2, cx + r / 3, cy + r - 2, 1, c);
+    d_line(cx - r, cy, cx + r, cy, 1, c);
+    d_line(cx, cy - r, cx, cy + r, 1, c);
+}
+static void ico_engranaje(int cx, int cy, int r, COLORREF c, COLORREF fondo)
+{
+    int i;
+    static const int dx[8] = { 100, 71, 0, -71, -100, -71, 0, 71 }, dy[8] = { 0, 71, 100, 71, 0, -71, -100, -71 };
+    for (i = 0; i < 8; i++)
+        d_line(cx + dx[i] * r * 55 / 10000, cy + dy[i] * r * 55 / 10000, cx + dx[i] * r / 100, cy + dy[i] * r / 100, r / 3 > 2 ? r / 3 : 2, c);
+    d_ellipse(cx - r * 3 / 4, cy - r * 3 / 4, r * 3 / 2, r * 3 / 2, c);
+    d_ellipse(cx - r / 3, cy - r / 3, r * 2 / 3, r * 2 / 3, fondo);
+}
+static void tecla(int x, int y, int w, int h, int id, COLORREF fondo)
+{
+    d_rrect(x, y, w, h, S(8), g_botPulsado == id ? C_PULSADO : fondo);
+    boton(x, y, w, h, id);
+}
+static void ico_flecha(int cx, int cy, int r, int arriba, COLORREF c)
+{
+    int px[3], py[3];
+    if (arriba) { px[0] = cx; py[0] = cy - r; px[1] = cx + r; py[1] = cy + r / 2; px[2] = cx - r; py[2] = cy + r / 2; }
+    else { px[0] = cx - r; py[0] = cy; px[1] = cx + r / 2; py[1] = cy - r * 3 / 4; px[2] = cx + r / 2; py[2] = cy + r * 3 / 4; }
+    d_poly(px, py, 3, c);
+}
+
+#define C_TECLA RGB(40, 58, 50)
+#define C_TECLA2 RGB(30, 44, 38)
+static void pintaTeclado(int x0, int y0, int W, int h)
+{
+    int m = S(4), hk = (h - m) / 5 - m, wk = (W - m) / 11, f, c, y, fs = hk * 50 / 100 < S(26) ? hk * 50 / 100 : S(26);
+    char t[8];
+    d_rect(x0, y0, W, h, RGB(12, 22, 18));
+    if (g_eligeTec) {           /* lista de teclados para elegir */
+        int col = 5, filas = (NTECLADOS + col - 1) / col, bw = (W - m) / col, bh = (4 * (hk + m)) / filas, k;
+        for (k = 0; k < NTECLADOS; k++) {
+            int x = x0 + m + (k % col) * bw, yy = y0 + m + (k / col) * bh, u = k;
+            tecla(x, yy, bw - m, bh - m, B_IDI + k, k == g_tec ? C_ORO2 : C_TECLA);
+            w8(TEC_TECLA[k], 4, t);
+            d_text(x, yy + S(4), bw - m, bh / 2 - S(4), t, S(20), 1, k == g_tec ? C_TINTA : C_ORO, 1);
+            d_text(x, yy + bh / 2 - S(4), bw - m, bh / 2 - S(4), IDIOMA_UI_NOMBRE[u], S(15), 0, k == g_tec ? C_TINTA : C_CREMA, 1);
+        }
+    } else for (f = 0; f < 4; f++) {
+        const W16 *fila = filaTec(f);
+        y = y0 + m + f * (hk + m);
+        for (c = 0; fila[c]; c++) {
+            int id = B_TECLA + f * 11 + c, x = x0 + m + c * wk, w = c == 10 ? x0 + W - m - x : wk - m;
+            W16 k = fila[c], u[2];
+            COLORREF fondo = C_TECLA;
+            if (k == 8) fondo = RGB(80, 48, 44);
+            if (k == 1) fondo = g_mayus ? C_ORO2 : C_TECLA2;
+            if (k == 2 || k == 3) fondo = g_acento == k ? C_ORO2 : C_TECLA2;
+            tecla(x, y, w, hk, id, fondo);
+            if (k == 8) { ico_flecha(x + w / 2 - S(6), y + hk / 2, S(10), 0, C_CREMA); d_rect(x + w / 2 - S(2), y + hk / 2 - S(3), S(16), S(6), C_CREMA); }
+            else if (k == 1) ico_flecha(x + w / 2, y + hk / 2, S(11), 1, g_mayus ? C_TINTA : C_CREMA);
+            else {
+                u[0] = (k == 2 || k == 3) ? simboloAcento(k) : (g_mayus ? mayuscT(k) : k); u[1] = 0;
+                w8(u, 1, t);
+                d_text(x, y, w, hk, t, fs, 1, (k == 2 || k == 3) && g_acento == k ? C_TINTA : C_CREMA, 1);
+            }
+        }
+    }
+    {   /* fila de abajo: cancelar, teclado, símbolos, espacio, listo */
+        int x = x0 + m, wh = wk * 2 - m, wi = wk * 3 / 2 - m, ws = wk * 3 / 2 - m, wo = wk * 2 + wk / 2 - m;
+        int we = x0 + W - m - x - wh - wi - ws - wo - 4 * m;
+        y = y0 + m + 4 * (hk + m);
+        tecla(x, y, wh, hk, B_OCULTAR, C_TECLA);
+        d_text(x + S(4), y, wh - S(8), hk, TX(CANCELAR), S(15), 1, C_SUAVE, 1);
+        x += wh + m;
+        tecla(x, y, wi, hk, B_TEC_IDIOMA, g_eligeTec ? C_ORO2 : RGB(52, 70, 60));
+        ico_globo(x + S(20), y + hk / 2, S(10), g_eligeTec ? C_TINTA : C_CREMA, g_eligeTec ? C_ORO2 : RGB(52, 70, 60));
+        w8(TEC_TECLA[g_tec], 4, t);
+        d_text(x + S(32), y, wi - S(34), hk, t, S(17), 1, g_eligeTec ? C_TINTA : C_CREMA, 1);
+        x += wi + m;
+        tecla(x, y, ws, hk, B_TEC_SIM, g_simbolos ? C_ORO2 : C_TECLA2);
+        d_text(x, y, ws, hk, g_simbolos ? "abc" : "#+=", S(17), 1, g_simbolos ? C_TINTA : C_CREMA, 1);
+        x += ws + m;
+        tecla(x, y, we, hk, B_ESPACIO, C_TECLA);
+        d_text(x + S(4), y, we - S(8), hk, TX(ESPACIO), S(15), 0, C_SUAVE, 1);
+        x += we + m;
+        tecla(x, y, wo, hk, B_LISTO_TEC, C_ORO);
+        d_text(x + S(4), y, wo - S(8), hk, TX(LISTO), S(17), 1, C_TINTA, 1);
+    }
+}
+
+static void pintaAjustes(void)
+{
+    int x = S(10), y = S(8), w = g_W - S(20), h = g_H - S(16), k;
+    char t[160];
+    if (g_editando) {           /* escribiendo el nombre: campo arriba y teclado abajo */
+        int fy = y + S(44);
+        panel(x, y, w, S(112));
+        d_text(x + S(18), y + S(6), w - S(36), S(34), TX(TU_NOMBRE), S(20), 1, C_ORO, 0);
+        d_rrect(x + S(16), fy, w - S(32), S(54), S(10), C_ORO2);
+        d_rrect(x + S(18), fy + S(2), w - S(36), S(50), S(9), RGB(250, 244, 228));
+        w8(g_ed, g_ned, t); cat(t, "|");
+        d_text(x + S(32), fy, w - S(64), S(54), t, S(24), 1, C_TINTA, 0);
+        pintaTeclado(0, S(134), g_W, g_H - S(134));
+        return;
+    }
+    panel(x, y, w, h);
+    d_text(x + S(18), y + S(6), w - S(80), S(34), TX(AJUSTES), S(22), 1, C_ORO, 0);
+    d_ellipse(x + w - S(46), y + S(6), S(36), S(36), C_PANEL2);
+    ico_x(x + w - S(28), y + S(24), S(7), S(3), C_SUAVE);
+    boton(x + w - S(54), y, S(54), S(48), B_OK);
+    d_text(x + S(18), y + S(46), w - S(36), S(24), TX(IDIOMA), S(15), 1, C_CREMA, 0);
+    for (k = 0; k <= NIDIOMAS_UI; k++) {     /* 0: automático; 1..15: cada idioma */
+        int cw = (w - S(36) - 3 * S(8)) / 4, bx = x + S(18) + (k % 4) * (cw + S(8)), by = y + S(74) + (k / 4) * S(46);
+        int sel = (k == 0 && g_idioma < 0) || (k > 0 && g_idioma == k - 1), id = B_IDIOMA0 + k;
+        d_rrect(bx, by, cw, S(40), S(9), sel ? C_ORO2 : C_BORDE);
+        d_rrect(bx + S(1), by + S(1), cw - S(2), S(38), S(8), g_botPulsado == id ? C_PULSADO : sel ? C_ORO : C_PANEL2);
+        if (k == 0) { strcpy(t, TX(AUTOMATICO)); cat(t, " ("); cat(t, IDIOMA_UI_NOMBRE[g_uiAuto]); cat(t, ")"); }
+        else strcpy(t, IDIOMA_UI_NOMBRE[k - 1]);
+        d_text(bx + S(6), by, cw - S(12), S(40), t, S(15), sel, sel ? C_TINTA : C_CREMA, 1);
+        boton(bx, by, cw, S(40), id);
+    }
+    {   /* nombre */
+        int by = y + S(74) + 4 * S(46) + S(14), fx = x + S(250), fw = w - S(268);
+        d_text(x + S(18), by, S(226), S(48), TX(TU_NOMBRE), S(16), 1, C_CREMA, 0);
+        d_rrect(fx, by, fw, S(48), S(10), C_BORDE);
+        d_rrect(fx + S(1), by + S(1), fw - S(2), S(46), S(9), g_botPulsado == B_NOMBRE ? C_PULSADO : C_PANEL2);
+        if (g_nombre[0]) d_text(fx + S(14), by, fw - S(28), S(48), g_nombre, S(18), 1, C_CREMA, 0);
+        else d_text(fx + S(14), by, fw - S(28), S(48), TX(TOCA_NOMBRE), S(15), 0, C_GRIS, 0);
+        boton(fx, by, fw, S(48), B_NOMBRE);
+        /* pitido al tocar */
+        by += S(60);
+        d_text(x + S(18), by, S(226), S(48), TX(PITIDO), S(16), 1, C_CREMA, 0);
+        d_rrect(fx, by, S(130), S(48), S(10), g_pitido ? C_ORO2 : C_BORDE);
+        d_rrect(fx + S(1), by + S(1), S(128), S(46), S(9), g_botPulsado == B_PITIDO ? C_PULSADO : g_pitido ? C_ORO : C_PANEL2);
+        d_text(fx, by, S(130), S(48), g_pitido ? TX(SI) : TX(NO), S(17), 1, g_pitido ? C_TINTA : C_CREMA, 1);
+        boton(fx, by, S(130), S(48), B_PITIDO);
+        /* teclado elegido */
+        w8(TEC_TECLA[g_tec], 4, t);
+        { char u[120]; strcpy(u, TX(TECLADO)); cat(u, ": "); cat(u, t); cat(u, " · "); cat(u, IDIOMA_UI_NOMBRE[g_tec]);
+          d_text(fx + S(150), by, fw - S(150) - S(200), S(48), u, S(13), 0, C_SUAVE, 0); }
+        boton_pinta(x + w - S(196), by, S(180), S(48), B_OK, TX(LISTO), 1);
+    }
+}
+
+/* nombre escrito con el teclado -> g_nombre (sin espacios a los lados) y al ini */
+static void guardaNombre(void)
+{
+    int a = 0, b = g_ned;
+    while (a < b && g_ed[a] == ' ') a++;
+    while (b > a && g_ed[b - 1] == ' ') b--;
+    w8(g_ed + a, b - a, g_nombre);
+    iniPon("nombre", g_nombre);
+}
+static void accionAjustes(int id)
+{
+    if (id >= B_IDIOMA0 && id <= B_IDIOMA0 + NIDIOMAS_UI) {
+        g_idioma = id - B_IDIOMA0 - 1;
+        aplicaIdioma();
+        iniPon("idioma", g_idioma < 0 ? "auto" : IDIOMA_UI_COD[g_idioma]);
+    } else if (id == B_NOMBRE) {
+        g_ned = a16(g_nombre, g_ed, MAX_NOMBRE);
+        g_editando = 1; g_eligeTec = 0; g_simbolos = 0; g_mayus = g_ned == 0; g_acento = 0;
+    } else if (id == B_PITIDO) {
+        g_pitido = !g_pitido;
+        iniPon("pitido_al_tocar", g_pitido ? "1" : "0");
+    } else if (id >= B_TECLA && id < B_TECLA + 44) {
+        W16 c = teclaPulsada(id);
+        if (c == 8) { if (g_ned) g_ned--; }
+        else if (c && g_ned < MAX_NOMBRE) g_ed[g_ned++] = c;
+    } else if (id >= B_IDI && id < B_IDI + NTECLADOS) {
+        g_tec = id - B_IDI; g_eligeTec = 0; g_mayus = g_acento = 0;
+        g_tecIni = g_tec == tecladoDeIdioma(g_ui) ? -1 : g_tec;    /* el del idioma: automático */
+        iniPon("teclado", g_tecIni < 0 ? "auto" : IDIOMA_UI_COD[g_tecIni]);
+    } else if (id == B_ESPACIO) { if (g_ned && g_ned < MAX_NOMBRE && g_ed[g_ned - 1] != ' ') g_ed[g_ned++] = ' '; }
+    else if (id == B_TEC_IDIOMA) g_eligeTec = !g_eligeTec;
+    else if (id == B_TEC_SIM) { g_simbolos = !g_simbolos; g_eligeTec = 0; }
+    else if (id == B_OCULTAR) g_editando = 0;
+    else if (id == B_LISTO_TEC) { guardaNombre(); g_editando = 0; }
+}
+
+/* cambia (o añade) la línea "clave=valor" de Guinote.ini, respetando el resto */
+static void iniPon(const char *clave, const char *valor)
+{
+    static char t[8192], o[8400];
+    int n = leeArchivo("Guinote.ini", t, sizeof(t) - 1), l = (int)strlen(clave), puesto = 0;
+    char *p = t, *d = o;
+    if (n < 0) n = 0;
+    t[n] = 0;
+    while (*p) {
+        char *fin = p, *q = p;
+        while (*fin && *fin != '\n') fin++;
+        while (*q == ' ' || *q == '\t') q++;
+        if (!puesto && !strncmp(q, clave, l) && (q[l] == '=' || q[l] == ' ')) {
+            strcpy(d, clave); strcat(d, "="); strcat(d, valor); strcat(d, "\r"); d += strlen(d);
+            puesto = 1;
+        } else { memcpy(d, p, fin - p); d += fin - p; }
+        if (*fin) *d++ = *fin++;
+        p = fin;
+    }
+    if (!puesto) {
+        if (d > o && d[-1] != '\n') { *d++ = '\r'; *d++ = '\n'; }
+        strcpy(d, clave); strcat(d, "="); strcat(d, valor); strcat(d, "\r\n"); d += strlen(d);
+    }
+    escribeArchivo("Guinote.ini", o, (int)(d - o));
+}
+/* idioma, teclado, nombre y pitido de Guinote.ini */
+static void leeAjustes(void)
+{
+    static char t[8192];
+    int n = leeArchivo("Guinote.ini", t, sizeof(t) - 1);
+    char *p = t;
+    if (n > 0) {
+        t[n] = 0;
+        while (*p) {
+            char *fin = p, *v;
+            while (*fin && *fin != '\n') fin++;
+            if (*fin) *fin++ = 0;
+            while (*p == ' ' || *p == '\t') p++;
+            v = strchr(p, '=');
+            if (*p != '#' && *p != ';' && v) {
+                int j;
+                v++;
+                while (*v == ' ') v++;
+                for (j = (int)strlen(v); j > 0 && (v[j - 1] == '\r' || v[j - 1] == ' ' || v[j - 1] == '\t'); j--) v[j - 1] = 0;
+                if (!strncmp(p, "idioma", 6) && (p[6] == '=' || p[6] == ' ')) g_idioma = idiomaDeCodigo(v);
+                else if (!strncmp(p, "teclado", 7) && (p[7] == '=' || p[7] == ' ')) { j = idiomaDeCodigo(v); g_tecIni = j >= 0 && j < NTECLADOS ? j : -1; }
+                else if (!strncmp(p, "nombre", 6) && (p[6] == '=' || p[6] == ' ')) {
+                    W16 w[MAX_NOMBRE + 1];
+                    w8(w, a16(v, w, MAX_NOMBRE), g_nombre);
+                }
+                else if (!strncmp(p, "pitido_al_tocar", 15)) g_pitido = atoi(v) != 0;
+            }
+            p = fin;
+        }
+    }
+    aplicaIdioma();
+}
+
 static void pintaBarra(void)
 {
-    int bx = S(800 - 6 - 6 * 44 - 5 * 6), by = S(4), bw = S(44), bh = S(40), i;
+    int bx = S(800 - 6 - 7 * 42 - 6 * 5), by = S(4), bw = S(42), bh = S(40), i;
     char t[80];
     /* marca */
     d_rrect(S(10), S(5), S(38), S(38), S(10), C_ORO2);
@@ -2437,23 +2861,23 @@ static void pintaBarra(void)
     d_ring(S(29), S(24), S(13), S(1) > 0 ? S(1) : 1, C_ORO2);
     d_text(S(10), S(5), S(38), S(38), "G", S(20), 1, C_ORO, 1);
     d_text(S(56), S(3), S(170), S(28), "Guiñote", S(23), 1, C_CREMA, 0);
-    d_text(S(57), S(30), S(170), S(14), "DE SOBREMESA", S(9), 1, C_ORO, 0);
+    d_text(S(57), S(30), S(170), S(14), TX(MARCA_SUB), S(9), 1, C_ORO, 0);
     {   /* autor, a continuación */
-        int ax = S(57) + d_medir("DE SOBREMESA", S(9), 1) + S(6);
-        d_text(ax, S(29), S(240) - ax, S(15), "por Javier Gracia", S(11), 0, C_SUAVE, 0);
+        int ax = S(57) + d_medir(TX(MARCA_SUB), S(9), 1) + S(6);
+        d_text(ax, S(29), S(240) - ax, S(15), TX(POR_AUTOR), S(11), 0, C_SUAVE, 0);
     }
     /* baza y fase */
     if (g_hayPartida) {
         int quedan = E.nmazo + (E.triunfo >= 0);
         t[0] = 0;
-        if (E.vueltas) { if (E.hand > 2) { cat(t, "Vueltas "); catInt(t, E.hand - 1); } else cat(t, "De vueltas"); cat(t, " · "); }
-        cat(t, "Baza "); catInt(t, E.trick > 20 ? 20 : E.trick); cat(t, " / 20");
-        d_text(S(232), S(4), bx - S(240), S(22), t, S(16), 1, C_ORO, 1);
-        d_text(S(232), S(25), bx - S(240), S(18), quedan ? "A 101 · fase libre, cualquier palo" : "Arrastre · asiste, monta o falla si puedes",
+        if (E.vueltas) { if (E.hand > 2) txf(t + strlen(t), TX(VUELTAS_N), num(E.hand - 1), 0, 0); else cat(t, TX(DE_VUELTAS)); cat(t, " · "); }
+        txf(t + strlen(t), TX(BAZA_N), num(E.trick > 20 ? 20 : E.trick), 0, 0);
+        d_text(S(246), S(4), bx - S(252), S(22), t, S(16), 1, C_ORO, 1);
+        d_text(S(246), S(25), bx - S(252), S(18), quedan ? TX(FASE_LIBRE) : TX(FASE_ARRASTRE),
                S(12), 0, quedan ? C_SUAVE : C_ORO, 1);
     }
-    for (i = 0; i < 6; i++) {
-        int id = B_VOZ + i, x = bx + i * S(50), cx = x + bw / 2, cy = by + bh / 2;
+    for (i = 0; i < 7; i++) {
+        int id = B_VOZ + i, x = bx + i * S(47), cx = x + bw / 2, cy = by + bh / 2;
         d_rrect(x, by, bw, bh, S(10), C_BORDE);
         d_rrect(x + S(1), by + S(1), bw - S(2), bh - S(2), S(9), g_botPulsado == id ? C_PULSADO : id == B_SALIR ? RGB(90, 34, 34) : C_PANEL);
         switch (id) {
@@ -2461,6 +2885,7 @@ static void pintaBarra(void)
         case B_SONIDO: ico_altavoz(cx - S(3), cy, S(9), g_mudo, g_mudo ? C_GRIS : C_ORO); break;
         case B_RANKING: ico_trofeo(cx, cy - S(3), S(9), C_ORO); break;
         case B_REGLAS: d_text(x, by, bw, bh, "?", S(22), 1, C_ORO, 1); break;
+        case B_AJUSTES: ico_engranaje(cx, cy, S(10), C_ORO, g_botPulsado == id ? C_PULSADO : C_PANEL); break;
         case B_NUEVA: ico_nueva(cx, cy, S(10), C_ORO); break;
         case B_SALIR: ico_x(cx, cy, S(8), S(3), RGB(255, 200, 190)); break;
         }
@@ -2502,10 +2927,10 @@ static void pintaRival(void)
             d_rect(S(130) + nombreW + i * S(6), S(73) - h / 2, S(3), h, C_ORO);
         }
     }
-    d_parrafo(S(124), S(87), S(98), S(16), RIVAL_PAPEL[r], S(12), 0, C_ORO, 0, 3, 1);
+    d_parrafo(S(124), S(87), S(98), S(16), PAPEL_TX(r), S(12), 0, C_ORO, 0, 3, 1);
     {
         char c[30];
-        c[0] = 0; catInt(c, E.n[EL]); cat(c, E.n[EL] == 1 ? " carta" : " cartas");
+        nCartas(c, E.n[EL]);
         d_text(S(124), S(140), S(98), S(20), c, S(12), 0, C_GRIS, 0);
     }
     /* bocadillo con la frase */
@@ -2534,11 +2959,11 @@ static void pintaMarcador(void)
         int who = i == 0 ? EL : YO, y = y0 + S(8) + i * S(70), sc = E.scores[who], k, barra;
         char tal[60], n[12];
         COLORREF ct = sc >= BUENAS ? C_BUENAS : C_SUAVE;
-        d_text(S(20), y, S(110), S(20), who == EL ? RIVAL_NOMBRE[E.rival] : "Tú", S(14), 1, C_SUAVE, 0);
+        d_text(S(20), y, S(110), S(20), who == EL ? RIVAL_NOMBRE[E.rival] : nombreYo(), S(14), 1, C_SUAVE, 0);
         n[0] = 0; catInt(n, sc);
         d_text(S(120), y - S(2), S(96), S(34), n, S(30), 1, C_CREMA, 2);
-        if (sc >= META) strcpy(tal, "¡101!");
-        else { strcpy(tal, sc >= BUENAS ? "buenas · faltan " : "malas · faltan "); catInt(tal, META - sc); }
+        if (sc >= META) strcpy(tal, TX(CIENTOUNO));
+        else txf(tal, sc >= BUENAS ? TX(BUENAS_FALTAN) : TX(MALAS_FALTAN), num(META - sc), 0, 0);
         d_text(S(20), y + S(22), S(140), S(16), tal, S(12), sc >= BUENAS, ct, 0);
         barra = S(196) * (sc > META ? META : sc) / META;
         d_rrect(S(20), y + S(44), S(196), S(7), S(3), C_PANEL2);
@@ -2568,10 +2993,10 @@ static void pintaMesa(void)
         posHueco(who, &x, &y);
         d_rrect(x - S(2), y - S(2), CW + S(4), CH + S(4), S(9), RGB(46, 74, 60));
         d_rrect(x, y, CW, CH, S(7), RGB(30, 52, 43));
-        d_text(x, y, CW, CH, who == EL ? RIVAL_NOMBRE[E.rival] : "Tú", S(13), 0, RGB(90, 120, 104), 1);
+        d_text(x, y, CW, CH, who == EL ? RIVAL_NOMBRE[E.rival] : nombreYo(), S(13), 0, RGB(90, 120, 104), 1);
         for (k = 0; k < E.nmesa; k++) if (E.mesaQuien[k] == who) hay = E.mesa[k];
         if (hay >= 0 && !volando(hay)) pintaCarta(hay, x, y, 256);
-        d_text(x - S(10), y + CH + S(4), CW + S(20), S(18), who == EL ? RIVAL_NOMBRE[E.rival] : "Tú", S(12), 1, C_SUAVE, 1);
+        d_text(x - S(10), y + CH + S(4), CW + S(20), S(18), who == EL ? RIVAL_NOMBRE[E.rival] : nombreYo(), S(12), 1, C_SUAVE, 1);
     }
     /* mazo y muestra */
     x = S(CX - 78); y = S(Y_MESA);
@@ -2585,7 +3010,7 @@ static void pintaMesa(void)
         d_ring(x + S(30), yy + S(46), S(16), S(2), C_ORO);
         d_text(x + S(14), yy + S(30), S(32), S(32), t, S(15), 1, C_CREMA, 1);
     }
-    strcpy(t, "Triunfo: "); cat(t, PALO_NOMBRE[E.paloTriunfo]);
+    txf(t, TX(TRIUNFO_DE), PALO_TX(E.paloTriunfo), 0, 0);
     d_text(S(CX - 110), y + CH + S(4), S(220), S(18), t, S(13), 1, C_ORO, 1);
 }
 
@@ -2624,11 +3049,10 @@ static void pintaMano(void)
     {
         char t[120];
         t[0] = 0;
-        cat(t, "Tu mano · "); catInt(t, n); cat(t, n == 1 ? " carta" : " cartas");
+        { char cc[60]; nCartas(cc, n); txf(t, TX(TU_MANO), cc, 0, 0); }
         d_text(S(244), S(464), S(200), S(16), t, S(11), 0, C_GRIS, 0);
         if (E.lastTrickWinner >= 0) {
-            strcpy(t, "Última baza: "); cat(t, E.lastTrickWinner == YO ? "tú" : RIVAL_NOMBRE[E.rival]);
-            cat(t, " · "); catInt(t, E.lastTrickPoints); cat(t, " tantos");
+            txf(t, TX(ULTIMA_BAZA), E.lastTrickWinner == YO ? TX(TU_MIN) : RIVAL_NOMBRE[E.rival], num(E.lastTrickPoints), 0);
             d_text(S(450), S(464), S(340), S(16), t, S(11), 0, C_GRIS, 2);
         }
     }
@@ -2642,11 +3066,10 @@ static void pintaOpciones(void)
     d_velo(x - S(14), y0 - S(14), w + S(28), n * h + (n - 1) * gap + S(28), C_NEGRO, 150);
     for (i = 0; i < n; i++) {
         char t[80];
-        if (tipo[i] == 0) { strcpy(t, "Cambiar el 7 por "); cat(t, RANGO_MINUS[IDX(E.triunfo)]); }
+        if (tipo[i] == 0) txf(t, TX(CAMBIAR_7), RANGO_TX(IDX(E.triunfo)), 0, 0);
         else if (tipo[i] == 1) {
-            strcpy(t, "Cantar "); catInt(t, cantePoints(palo[i]));
-            if (cantePoints(palo[i]) == 20) { cat(t, " en "); cat(t, PALO_NOMBRE[palo[i]]); }
-        } else strcpy(t, tipo[0] == 0 && n == 2 ? "No, seguir" : "Seguir");
+            if (cantePoints(palo[i]) == 40) strcpy(t, TX(CANTAR_40)); else txf(t, TX(CANTAR_20), PALO_TX(palo[i]), 0, 0);
+        } else strcpy(t, tipo[0] == 0 && n == 2 ? TX(NO_SEGUIR) : TX(SEGUIR));
         boton_pinta(x, y0 + i * (h + gap), w, h, B_OPC + i, t, tipo[i] != 2);
     }
 }
@@ -2723,7 +3146,7 @@ static void pintaResultado(void)
     else if (g_resIcono == IC_PLUMA) ico_pluma(x + w / 2, y + S(32), S(16), C_SUAVE);
     else ico_vueltas(x + w / 2, y + S(32), S(16), C_ORO);
     d_text(x + S(10), y + S(58), w - S(20), S(34), g_resTitulo, S(26), 1, C_ORO, 1);
-    strcpy(t, "Tú "); catInt(t, g_resFinal[YO]); cat(t, "  —  "); catInt(t, g_resFinal[EL]); cat(t, " "); cat(t, RIVAL_NOMBRE[E.rival]);
+    strcpy(t, nombreYo()); cat(t, " "); catInt(t, g_resFinal[YO]); cat(t, "  —  "); catInt(t, g_resFinal[EL]); cat(t, " "); cat(t, RIVAL_NOMBRE[E.rival]);
     d_text(x + S(10), y + S(94), w - S(20), S(28), t, S(20), 1, C_CREMA, 1);
     nl = d_parrafo(x + S(24), y + S(128), w - S(48), S(18), g_resTexto, S(14), 0, C_SUAVE, 1, 5, 1);
     (void)nl;
@@ -2732,39 +3155,34 @@ static void pintaResultado(void)
 }
 static void pintaReglas(void)
 {
-    static const char *tit[7] = { "Partida a 101", "De vueltas", "Gana bazas", "Suma tantos", "Canta", "Cambia el siete", "El arrastre" };
-    static const char *txt[7] = {
-        "Los primeros 50 tantos son malas; desde 51 estás en buenas. Si al acabar la mano alguien llega a 101, gana quien más tenga (en empate, quien hizo la última baza).",
-        "Si nadie llega a 101, se juega otra mano conservando los tantos. De vueltas, el primero que alcance 101 se va y gana en ese momento.",
-        "El triunfo vence a los demás palos. Si no hay triunfo, manda el palo de salida. Quien gana abre la siguiente baza.",
-        "As 11 · Tres 10 · Rey 4 · Sota 3 · Caballo 2. Cada mano reparte 120 tantos y la última baza vale 10 más: las diez de últimas.",
-        "Si ganas una baza y tienes Rey y Sota del mismo palo, cantas: 40 en triunfo y 20 en otro palo, una vez por palo. Vale también si la pareja se completa con la carta que robas. Con la baza en contra no se canta.",
-        "Si ganas una baza con cartas en el mazo y tienes el 7 de triunfo, puedes cambiarlo por la carta de triunfo que está a la vista (antes de robar).",
-        "Al agotarse el mazo, juega del palo de salida y supera la carta si puedes. Si no tienes ese palo, juega un triunfo si lo tienes." };
     int x = S(10), y = S(8), w = g_W - S(20), h = g_H - S(16), i, cw = (w - S(36)) / 2, chh = S(92);
     panel(x, y, w, h);
-    d_text(x + S(18), y + S(6), w - S(80), S(34), "Cómo se juega", S(22), 1, C_ORO, 0);
+    d_text(x + S(18), y + S(6), w - S(80), S(34), TX(COMO_SE_JUEGA), S(22), 1, C_ORO, 0);
     d_ellipse(x + w - S(46), y + S(6), S(36), S(36), C_PANEL2);
     ico_x(x + w - S(28), y + S(24), S(7), S(3), C_SUAVE);
     boton(x + w - S(54), y, S(54), S(48), B_OK);
     for (i = 0; i < 7; i++) {
         int bx = x + S(12) + (i % 2) * (cw + S(12)), by = y + S(44) + (i / 2) * (chh + S(6));
         d_rrect(bx, by, cw, chh, S(10), C_PANEL2);
-        d_text(bx + S(10), by + S(4), cw - S(20), S(20), tit[i], S(14), 1, C_ORO, 0);
-        d_parrafo(bx + S(10), by + S(24), cw - S(20), S(16), txt[i], S(12), 0, C_CREMA, 0, 4, 1);
+        const char *txt = TXT[g_ui][TX_R_TXT1 + i];
+        int fl = S(12), al = S(16), ml = 4;
+        /* los idiomas largos no caben en 4 líneas: letra más pequeña */
+        if (d_parrafo(0, 0, cw - S(20), al, txt, fl, 0, 0, 0, 99, 0) > 4) { fl = S(11); al = S(13); ml = 5; }
+        if (d_parrafo(0, 0, cw - S(20), al, txt, fl, 0, 0, 0, 99, 0) > 5) { fl = S(10); al = S(12); ml = 5; }
+        d_text(bx + S(10), by + S(4), cw - S(20), S(20), TXT[g_ui][TX_R_TIT1 + i], S(14), 1, C_ORO, 0);
+        d_parrafo(bx + S(10), by + S(24), cw - S(20), al, txt, fl, 0, C_CREMA, 0, ml, 1);
     }
     {
         int bx = x + S(12) + (cw + S(12)), by = y + S(44) + 3 * (chh + S(6));
-        boton_pinta(bx + (cw - S(260)) / 2, by + (chh - S(46)) / 2, S(260), S(46), B_OK, "Entendido, a jugar", 1);
+        boton_pinta(bx + (cw - S(260)) / 2, by + (chh - S(46)) / 2, S(260), S(46), B_OK, TX(ENTENDIDO), 1);
     }
 }
 static void pintaRanking(void)
 {
     int x = S(10), y = S(8), w = g_W - S(20), h = g_H - S(16), i, jugadas = g_rank.wins + g_rank.losses, orden[NRIVALES];
-    static const char *mes[12] = { "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic" };
     char t[120];
     panel(x, y, w, h);
-    d_text(x + S(18), y + S(6), w - S(80), S(34), "Tu ranking", S(22), 1, C_ORO, 0);
+    d_text(x + S(18), y + S(6), w - S(80), S(34), TX(TU_RANKING), S(22), 1, C_ORO, 0);
     d_ellipse(x + w - S(46), y + S(6), S(36), S(36), C_PANEL2);
     ico_x(x + w - S(28), y + S(24), S(7), S(3), C_SUAVE);
     boton(x + w - S(54), y, S(54), S(48), B_OK);
@@ -2778,9 +3196,9 @@ static void pintaRanking(void)
         else catInt(t, g_rank.best);
         d_rrect(bx, by, S(86), S(62), S(10), C_PANEL2);
         d_text(bx, by + S(4), S(86), S(32), t, S(24), 1, c, 1);
-        d_text(bx, by + S(38), S(86), S(18), i == 0 ? "Ganadas" : i == 1 ? "Perdidas" : i == 2 ? "Victorias" : "Mejor racha", S(11), 0, C_SUAVE, 1);
+        d_text(bx, by + S(38), S(86), S(18), i == 0 ? TX(GANADAS) : i == 1 ? TX(PERDIDAS) : i == 2 ? TX(VICTORIAS) : TX(MEJOR_RACHA), S(11), 0, C_SUAVE, 1);
     }
-    d_text(x + S(16), y + S(116), S(360), S(22), "Contra cada rival", S(15), 1, C_ORO, 0);
+    d_text(x + S(16), y + S(116), S(360), S(22), TX(CONTRA_RIVAL), S(15), 1, C_ORO, 0);
     for (i = 0; i < NRIVALES; i++) orden[i] = i;
     for (i = 1; i < NRIVALES; i++) {
         int j;
@@ -2795,31 +3213,31 @@ static void pintaRanking(void)
         d_rrect(x + S(16), by, S(370), S(46), S(10), C_PANEL2);
         if (g_retratoPeq[r].p) d_img(&g_retratoPeq[r], x + S(22), by + S(6), 256);
         d_text(x + S(64), by + S(4), S(220), S(20), RIVAL_NOMBRE[r], S(15), 1, C_CREMA, 0);
-        d_text(x + S(64), by + S(24), S(230), S(16), !wv && !lv ? "Sin jugar" : wv > lv ? "Le tienes tomada la medida" : wv < lv ? "Te tiene comido el terreno" : "Igualados",
+        d_text(x + S(64), by + S(24), S(230), S(16), !wv && !lv ? TX(SIN_JUGAR) : wv > lv ? TX(LE_TIENES) : wv < lv ? TX(TE_TIENE) : TX(IGUALADOS),
                S(11), 0, C_SUAVE, 0);
         t[0] = 0; catInt(t, wv); d_text(x + S(296), by, S(40), S(46), t, S(18), 1, C_BUENAS, 1);
         t[0] = 0; catInt(t, lv); d_text(x + S(338), by, S(40), S(46), t, S(18), 1, RGB(240, 140, 120), 1);
     }
     {
         int hx = x + S(404), hw = w - S(420);
-        d_text(hx, y + S(46), hw, S(22), "Últimas partidas", S(15), 1, C_ORO, 0);
-        if (!g_rank.nhist) d_parrafo(hx, y + S(76), hw, S(18), "Aún no has terminado ninguna partida.", S(13), 0, C_SUAVE, 0, 2, 1);
+        d_text(hx, y + S(46), hw, S(22), TX(ULTIMAS_PARTIDAS), S(15), 1, C_ORO, 0);
+        if (!g_rank.nhist) d_parrafo(hx, y + S(76), hw, S(18), TX(SIN_PARTIDAS), S(13), 0, C_SUAVE, 0, 2, 1);
         for (i = 0; i < g_rank.nhist && i < 9; i++) {
             PARTIDA *p = &g_rank.hist[i];
             int by = y + S(72) + i * S(34), m = (p->fecha / 100) % 100;
             d_rrect(hx, by, hw, S(30), S(8), C_PANEL2);
             d_rect(hx, by + S(4), S(4), S(22), p->win ? C_BUENAS : RGB(240, 140, 120));
-            d_text(hx + S(10), by, S(90), S(30), p->win ? "Ganada" : p->abandoned ? "Abandonada" : "Perdida", S(12), 1, p->win ? C_BUENAS : RGB(240, 140, 120), 0);
-            strcpy(t, "vs "); cat(t, RIVAL_NOMBRE[p->rival]);
+            d_text(hx + S(10), by, S(90), S(30), p->win ? TX(GANADA) : p->abandoned ? TX(ABANDONADA) : TX(PERDIDA), S(12), 1, p->win ? C_BUENAS : RGB(240, 140, 120), 0);
+            txf(t, TX(CONTRA), RIVAL_NOMBRE[p->rival], 0, 0);
             d_text(hx + S(96), by, S(90), S(30), t, S(12), 0, C_CREMA, 0);
             t[0] = 0; catInt(t, p->you); cat(t, "–"); catInt(t, p->them);
             d_text(hx + S(180), by, S(60), S(30), t, S(12), 1, C_CREMA, 0);
-            t[0] = 0; if (p->fecha) { catInt(t, p->fecha % 100); cat(t, " "); cat(t, mes[(m >= 1 && m <= 12) ? m - 1 : 0]); }
+            t[0] = 0; if (p->fecha) { catInt(t, p->fecha % 100); cat(t, "/"); catInt(t, m); }
             d_text(hx + hw - S(64), by, S(56), S(30), t, S(11), 0, C_GRIS, 2);
         }
     }
-    boton_pinta(x + S(16), y + h - S(58), S(170), S(44), B_BORRAR, "Borrar ranking", 0);
-    boton_pinta(x + w - S(236), y + h - S(58), S(220), S(44), B_NO, "Seguir jugando", 1);
+    boton_pinta(x + S(16), y + h - S(58), S(170), S(44), B_BORRAR, TX(BORRAR_RANKING), 0);
+    boton_pinta(x + w - S(236), y + h - S(58), S(220), S(44), B_NO, TX(SEGUIR_JUGANDO), 1);
 }
 static void pintaPregunta(const char *tit, const char *txt, const char *si, const char *no)
 {
@@ -2838,7 +3256,7 @@ static void pinta(int W, int H)
     img_prepara();
     pintaFondo();
     pintaBarra();
-    if (!g_hayPartida) return;
+    if (!g_hayPartida && g_ov != OV_AJUSTES) return;
     pintaRival();
     pintaMarcador();
     pintaMesa();
@@ -2852,15 +3270,16 @@ static void pinta(int W, int H)
         d_velo(0, 0, W, H, C_NEGRO, g_ov == OV_RESULTADO ? 140 : 170);
         if (g_ov == OV_RESULTADO) pintaResultado();
         else if (g_ov == OV_REGLAS) pintaReglas();
+        else if (g_ov == OV_AJUSTES) pintaAjustes();
         else if (g_ov == OV_RANKING || g_ov == OV_BORRAR) {
             pintaRanking();
             if (g_ov == OV_BORRAR) {
                 g_nbot = 0;
                 d_velo(0, 0, W, H, C_NEGRO, 120);
-                pintaPregunta("¿Borrar el ranking?", "Se borrarán todas las partidas ganadas y perdidas.", "Borrar", "Cancelar");
+                pintaPregunta(TX(P_BORRAR), TX(P_BORRAR_TXT), TX(BORRAR), TX(CANCELAR));
             }
         } else if (g_ov == OV_ABANDONAR)
-            pintaPregunta("¿Abandonar esta partida?", "Contará como perdida en el ranking.", "Abandonar", "Seguir jugando");
+            pintaPregunta(TX(P_ABANDONAR), TX(P_ABANDONAR_TXT), TX(ABANDONAR), TX(SEGUIR_JUGANDO));
     }
 }
 
@@ -2898,22 +3317,24 @@ static void accion(int id)
         if (tipo[i] == 0) playerSwap(); else if (tipo[i] == 1) singCante(palo[i]); else declineCante();
         return;
     }
+    if (g_ov == OV_AJUSTES && id != B_OK && id != B_NO) { accionAjustes(id); g_sucio = 1; return; }
     switch (id) {
     case B_VOZ:
         g_sinVoces = !g_sinVoces;
         if (g_sinVoces) paraVoz();
-        toast(g_sinVoces ? "Voces apagadas: los rivales siguen hablando por escrito" : "Voces activadas");
+        toast(g_sinVoces ? TX(VOCES_OFF) : TX(VOCES_ON));
         guarda();
         break;
     case B_SONIDO:
         g_mudo = !g_mudo;
         if (g_mudo) paraVoz();
-        toast(g_mudo ? "Sonido apagado" : "Sonido activado");
+        toast(g_mudo ? TX(SONIDO_OFF) : TX(SONIDO_ON));
         if (!g_mudo) efecto(EF_WIN, 0);
         guarda();
         break;
     case B_RANKING: g_ov = OV_RANKING; break;
     case B_REGLAS: g_ov = OV_REGLAS; break;
+    case B_AJUSTES: g_ov = OV_AJUSTES; g_editando = 0; break;
     case B_NUEVA: nuevaPartida(); break;
     case B_OK:
         if (g_ov == OV_RESULTADO) botonResultado();
@@ -3034,14 +3455,27 @@ int main(int argc, char **argv)
     g_W = W; g_H = H;
     g_esc = W * 100 / 800 < H * 100 / 480 ? W * 100 / 800 : H * 100 / 480;
 
+    /* IDIOMA=en ./preview ... para ver otro idioma; TECLADO=ru para otro teclado */
+    leeAjustes();
+    if (getenv("IDIOMA")) g_idioma = idiomaDeCodigo(getenv("IDIOMA"));
+    if (getenv("TECLADO")) g_tecIni = idiomaDeCodigo(getenv("TECLADO"));
+    if (getenv("NOMBRE")) strncpy(g_nombre, getenv("NOMBRE"), sizeof(g_nombre) - 1);
+    aplicaIdioma();
     g_semilla = (unsigned long)semilla;
     if (!strcmp(esc, "ranking") || !strcmp(esc, "borrar")) {
         int i;
         for (i = 0; i < 7; i++) { newGame(0); while (simPaso()) ; }
     }
     newGame(1);
-    if (!strcmp(esc, "inicio") || !strcmp(esc, "reglas") || !strcmp(esc, "ranking") || !strcmp(esc, "borrar") || !strcmp(esc, "abandonar")) {
+    if (!strcmp(esc, "inicio") || !strcmp(esc, "reglas") || !strcmp(esc, "ranking") || !strcmp(esc, "borrar") || !strcmp(esc, "abandonar")
+        || !strncmp(esc, "ajustes", 7) || !strncmp(esc, "teclado", 7)) {
         asienta(300);
+        if (!strcmp(esc, "ajustes")) g_ov = OV_AJUSTES;
+        if (!strcmp(esc, "teclado") || !strcmp(esc, "teclado-idiomas") || !strcmp(esc, "teclado-simbolos")) {
+            g_ov = OV_AJUSTES; g_editando = 1;
+            g_ned = a16(g_nombre[0] ? g_nombre : "Javier", g_ed, MAX_NOMBRE);
+            if (esc[7] == '-') { if (esc[8] == 'i') g_eligeTec = 1; else g_simbolos = 1; }
+        }
         if (!strcmp(esc, "reglas")) g_ov = OV_REGLAS;
         if (!strcmp(esc, "ranking")) g_ov = OV_RANKING;
         if (!strcmp(esc, "borrar")) g_ov = OV_BORRAR;
@@ -3056,7 +3490,7 @@ int main(int argc, char **argv)
         }
         if (intento == 300) { fprintf(stderr, "No encuentro la escena %s\n", esc); ok = 0; }
         asienta(!strcmp(esc, "victoria") || !strcmp(esc, "derrota") ? 1300 : 300);
-        if (!strcmp(esc, "juego")) toast("Tienes las 20 en Copas: gana una baza para cantarlas");
+        if (!strcmp(esc, "juego")) { char t[200]; txf(t, TX(TIENES_CANTE), "20", PALO_TX(1), 0); toast(t); }
     }
     pinta(W, H);
     cairo_surface_write_to_png(g_sf, argc > 3 ? argv[3] : "captura.png");
@@ -3101,9 +3535,8 @@ typedef int (*APIFN0)(void);
 typedef int (*APIFN1)(int);
 typedef int (*APIREG)(const WCHAR *, int);
 static HMODULE g_api = NULL;
-static int g_apiUsar = 1, g_apiFuente = ASRC_MEDIA, g_apiPausar = 1, g_apiRestaurar = 1, g_apiIndice = 0;
+static int g_apiUsar = 1, g_apiFuente = ASRC_MEDIA, g_apiPausar = 1, g_apiRestaurar = 1;
 static int g_apiFuenteAnt = -1, g_apiCambiada = 0;
-static char g_apiClave[80] = "";
 static char g_apiLog[6000];
 static char *g_apiNom = NULL;        /* nombres exportados, separados por \0 */
 static int g_apiNNom = 0;
@@ -3235,15 +3668,12 @@ static void apiArranca(void)
     {   APIREG f = (APIREG)apiFn("API_Register", &cs);
         apiLog("API_Register", -99999);
         if (!f) apiLog(": no está en la librería\r\n", -99999);
-        else if (!g_apiClave[0] && !CLAVE_N) apiLog(": falta api5020_clave en Guinote.ini, no se llama\r\n", -99999);
+        else if (!CLAVE_N) apiLog(": este exe se compiló sin la clave, no se llama\r\n", -99999);
         else if (cs) apiLog(": pide un CString de MFC, no se llama\r\n", -99999);
         else {
             WCHAR k[80];
-            int n, res, indice = g_apiIndice;
-            if (g_apiClave[0]) {
-                n = u8a16(g_apiClave, (int)strlen(g_apiClave), k, 79);
-                apiLog(" [clave del ini]", -99999);
-            } else {
+            int n, res, indice = 0;
+            {
 #if CLAVE_N > 0
                 unsigned j, mi = 0;
                 for (j = 0; j < CLAVE_N && j < 79; j++) k[j] = (WCHAR)(CLAVE_X[j] ^ claveMascara(CLAVE_SEMILLA, j));
@@ -3281,9 +3711,71 @@ static void apiCierra(void)
     }
 }
 
+/* idioma de la radio: LanguageID.cfg del sistema, api5020 o Windows */
+#ifdef UNDER_CE
+LANGID WINAPI GetUserDefaultUILanguage(void);   /* están en coredll, pero los encabezados de cegcc no siempre los declaran */
+LANGID WINAPI GetSystemDefaultUILanguage(void);
+#endif
+static int idiomaDeLcid(unsigned lang)
+{
+    switch (lang & 0x3FF) {
+    case 0x0A: return U_ES; case 0x09: return U_EN; case 0x0C: return U_FR; case 0x07: return U_DE;
+    case 0x05: case 0x1B: return U_CS;                      /* checo, eslovaco */
+    case 0x24: case 0x1A: return U_SL;                      /* esloveno, croata */
+    case 0x06: case 0x14: return U_DA;                      /* danés, noruego */
+    case 0x1F: return U_TR; case 0x10: return U_IT; case 0x15: return U_PL; case 0x1D: return U_SV; case 0x08: return U_EL;
+    case 0x19: case 0x22: case 0x23: case 0x02: return U_RU; /* ruso, ucraniano, bielorruso, búlgaro */
+    case 0x16: return U_PT; case 0x13: return U_NL;
+    case 0x12: return U_EN;                                 /* coreano: inglés */
+    }
+    return -1;
+}
+#ifdef UNDER_CE
+static unsigned leeLanguageCfg(const WCHAR *r)
+{
+    HANDLE f = CreateFileW(r, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    unsigned char b[12];
+    DWORD n = 0;
+    unsigned v[3];
+    int i;
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    ReadFile(f, b, 12, &n, NULL);
+    CloseHandle(f);
+    if (n != 12) return 0;
+    for (i = 0; i < 3; i++) v[i] = b[i * 4] | (b[i * 4 + 1] << 8) | (b[i * 4 + 2] << 16) | ((unsigned)b[i * 4 + 3] << 24);
+    if (v[1] != v[0] + 12 || v[2] != 12 || v[0] == 0 || v[0] > 0xFFFF) return 0;
+    return v[0];
+}
+#endif
+static int detectaIdioma(void)
+{
+    unsigned l[4];
+    int i, k;
+#ifdef UNDER_CE
+    static const WCHAR *CFG[] = { L"\\MMCMemory\\System\\Data\\LISA\\LanguageID.cfg",
+        L"\\MMCMemory\\Storage card\\System\\Data\\LISA\\LanguageID.cfg",
+        L"\\SDMemory\\System\\Data\\LISA\\LanguageID.cfg", L"\\System\\Data\\LISA\\LanguageID.cfg" };
+    for (i = 0; i < 4; i++) { unsigned lc = leeLanguageCfg(CFG[i]); if (lc && (k = idiomaDeLcid(lc)) >= 0) return k; }
+#endif
+    if (g_api) {    /* api5020: 0 inglés, 1 español, 2 italiano, 3 francés, 4 alemán, 5 ruso, 6 portugués, 7 checo,
+                       8 danés, 9 neerlandés, 10 polaco, 11 esloveno, 12 sueco, 13 turco, 14 coreano */
+        static const int MAPA[15] = { U_EN, U_ES, U_IT, U_FR, U_DE, U_RU, U_PT, U_CS, U_DA, U_NL, U_PL, U_SL, U_SV, U_TR, U_EN };
+        APIFN0 f = (APIFN0)apiFn("GetLanguageID", NULL);
+        if (f) { int id = f(); if (id >= 0 && id < 15) return MAPA[id]; }
+    }
+    l[0] = GetUserDefaultUILanguage(); l[1] = GetSystemDefaultUILanguage();
+    l[2] = GetUserDefaultLangID();     l[3] = GetSystemDefaultLangID();
+    for (i = 0; i < 4; i++) if ((k = idiomaDeLcid(l[i])) >= 0) return k;
+    return U_ES;
+}
+/* el pitido de la radio en cada toque (Beep de api5020) */
+typedef void (*APIBEEP)(void);
+static APIBEEP g_beep = NULL;
+static void pitido(void) { if (g_pitido && g_beep) g_beep(); }
+
 static void leeConfig(void)
 {
-    static char t[2048];
+    static char t[8192];
     int n = leeArchivo("Guinote.ini", t, sizeof(t) - 1);
     char *p;
     if (n <= 0) return;
@@ -3306,13 +3798,6 @@ static void leeConfig(void)
                 else if (!strncmp(p, "audio_salida", 12)) g_iniSalida = (*v >= '0' && *v <= '9') ? atoi(v) : -1;
                 else if (!strncmp(p, "audio_prueba", 12)) g_audioPrueba = atoi(v);
                 else if (!strncmp(p, "api5020_fuente", 14)) g_apiFuente = (*v >= '0' && *v <= '9') ? atoi(v) : -1;
-                else if (!strncmp(p, "api5020_clave", 13)) {
-                    int j = 0;
-                    while (v[j] && v[j] != '\r' && j < (int)sizeof(g_apiClave) - 1) { g_apiClave[j] = v[j]; j++; }
-                    while (j > 0 && (g_apiClave[j - 1] == ' ' || g_apiClave[j - 1] == '\t')) j--;
-                    g_apiClave[j] = 0;
-                }
-                else if (!strncmp(p, "api5020_indice", 14)) g_apiIndice = atoi(v);
                 else if (!strncmp(p, "api5020_pausar", 14)) g_apiPausar = atoi(v);
                 else if (!strncmp(p, "api5020_restaurar", 17)) g_apiRestaurar = atoi(v);
                 else if (!strncmp(p, "api5020", 7) && (p[7] == ' ' || p[7] == '=')) g_apiUsar = atoi(v);
@@ -3401,6 +3886,7 @@ static LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp)
     case WM_LBUTTONDOWN: {
         int x = (short)LOWORD(lp), y = (short)HIWORD(lp);
         SetCapture(hw);
+        pitido();
         g_apretado = 1; g_x0 = x; g_y0 = y;
         g_botPulsado = botonEn(x, y);
         InvalidateRect(hw, NULL, FALSE);
@@ -3424,7 +3910,8 @@ static LRESULT CALLBACK WndProc(HWND hw, UINT msg, WPARAM wp, LPARAM lp)
             if (E.pendingCante) accion(B_OPC + (int)(wp - '1')); else accion(B_CARTA + (int)(wp - '1'));
         } else if (wp == VK_RETURN && g_ov != OV_NADA) accion(g_ov == OV_ABANDONAR || g_ov == OV_BORRAR ? B_NO : g_ov == OV_RANKING ? B_NO : B_OK);
         else if (wp == VK_ESCAPE || wp == VK_BACK) {
-            if (g_ov == OV_REGLAS || g_ov == OV_RANKING || g_ov == OV_ABANDONAR || g_ov == OV_BORRAR) accion(B_NO);
+            if (g_ov == OV_AJUSTES && g_editando) { g_editando = 0; g_sucio = 1; }
+            else if (g_ov == OV_REGLAS || g_ov == OV_RANKING || g_ov == OV_ABANDONAR || g_ov == OV_BORRAR || g_ov == OV_AJUSTES) accion(B_NO);
             else { guarda(); DestroyWindow(hw); return 0; }
         }
         InvalidateRect(hw, NULL, FALSE);
@@ -3500,6 +3987,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR cmd, int show)
 #endif
     if (!g_hwnd) return 1;
     apiArranca();
+    if (g_api) g_beep = (APIBEEP)apiFn("Beep", NULL);
+    g_uiAuto = detectaIdioma();
+    leeAjustes();
     if (!cargaDatos()) newGame(1);
     if (g_audioSiempre && !g_mudo) audioArranca();
     if (g_audioPrueba) later(pruebaSalida, 0, 1500);

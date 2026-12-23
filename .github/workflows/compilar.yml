@@ -52,6 +52,7 @@ jobs:
         run: |
           python3 herramientas/graficos.py
           python3 herramientas/frases.py
+          python3 herramientas/textos.py
           python3 herramientas/icono.py
           herramientas/voces.sh salida/voces
 
