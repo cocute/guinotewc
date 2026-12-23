@@ -3,7 +3,9 @@
 #   https://github.com/rhasspy/piper/releases (piper_windows_amd64.zip)
 #   https://huggingface.co/rhasspy/piper-voices/tree/main/es/es_ES (davefx y sharvard, calidad medium)
 # Uso: powershell -ExecutionPolicy Bypass -File build-voices.ps1 -PiperDir C:\ruta\a\piper-dl
-param([Parameter(Mandatory)][string]$PiperDir)
+# Con -Events twenty,forty solo rehace esas situaciones, y con -Who tu solo esa voz; el resto queda como estaba.
+param([Parameter(Mandatory)][string]$PiperDir, [string[]]$Events, [string[]]$Who)
+$Events = @($Events | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 [void][Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime]
@@ -70,10 +72,13 @@ function Wait-Op($operation, [type]$type) { $asTaskOp.MakeGenericMethod($type).I
 $piper = Join-Path $PiperDir 'piper\piper.exe'
 if (!(Test-Path $piper)) { throw "No encuentro $piper" }
 $source = Get-Content -Raw -Encoding UTF8 (Join-Path $PSScriptRoot 'rivals.js')
-$rivals = ($source -replace '^const RIVALS = ', '' -replace ';\s*$', '') | ConvertFrom-Json
+# Los tres personajes (RIVALS) y tu voz (SELF).
+$parts = [regex]::Match($source, '(?s)^const RIVALS = (\[.*?\n\]);.*?const SELF = (\{.*\});\s*$')
+$rivals = @($parts.Groups[1].Value | ConvertFrom-Json | ForEach-Object { $_ }) + @($parts.Groups[2].Value | ConvertFrom-Json)
+if ($Who) { $rivals = @($rivals | Where-Object { $Who -contains $_.id }) }
 $output = Join-Path $PSScriptRoot 'assets/voices'
 [void](New-Item -ItemType Directory -Force -Path $output)
-Get-ChildItem $output -Include *.wav, *.m4a -Recurse | ForEach-Object { $file = $_; Invoke-Retry { Remove-Item $file.FullName } }
+Get-ChildItem $output -Include *.wav, *.m4a -Recurse | Where-Object { $part = $_.BaseName.Split('-'); (!$Events -or $Events -contains $part[1]) -and (!$Who -or $Who -contains $part[0]) } | ForEach-Object { $file = $_; Invoke-Retry { Remove-Item $file.FullName } }
 $output = (Resolve-Path $output).Path
 $folder = Wait-Op ([Windows.Storage.StorageFolder]::GetFolderFromPathAsync($output)) ([Windows.Storage.StorageFolder])
 $profile = [Windows.Media.MediaProperties.MediaEncodingProfile]::CreateM4a([Windows.Media.MediaProperties.AudioEncodingQuality]::Low)
@@ -90,9 +95,15 @@ foreach ($rival in $rivals) {
     if (!(Test-Path $model)) { throw "Falta el modelo $model" }
     # Piper lee una frase por línea en JSON y escribe cada una en su archivo: un solo arranque por personaje.
     $jobs = foreach ($event in $rival.lines.PSObject.Properties) {
+        if ($Events -and $Events -notcontains $event.Name) { continue }
         for ($i = 0; $i -lt $event.Value.Count; $i++) {
-            $name = "$($rival.id)-$($event.Name)-$i"
-            [pscustomobject]@{ name = $name; wav = Join-Path $output "$name.wav"; text = $event.Value[$i] }
+            $text = $event.Value[$i]
+            # Las veinte dicen el palo: una voz por cada uno.
+            $suits = if ($text.Contains('{palo}')) { 'oros', 'copas', 'espadas', 'bastos' } else { '' }
+            foreach ($suit in $suits) {
+                $name = (@($rival.id, $event.Name, $suit, $i) | Where-Object { "$_" }) -join '-'
+                [pscustomobject]@{ name = $name; wav = Join-Path $output "$name.wav"; text = $text.Replace('{palo}', $suit) }
+            }
         }
     }
     # Solo los modelos con varias voces aceptan speaker_id (a los de una sola voz los tumba).

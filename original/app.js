@@ -1,5 +1,6 @@
 // Instalar como app y pantalla completa.
 (() => {
+  if (location.hostname === 'appassets.androidplatform.net') return;
   const button = document.querySelector('#appBtn');
   const installed = () => ['fullscreen', 'standalone', 'minimal-ui'].some(mode => matchMedia(`(display-mode: ${mode})`).matches)
     || navigator.standalone === true;

@@ -12,8 +12,8 @@ const RIVALS = [
       "bigLose": ["¡Mi as! Me lo quitas como quien le quita un caramelo a un niño.", "Uy, uy, uy. Esa baza me ha dolido más que la rodilla en invierno.", "¡Ay, mi madre! Que me sube la tensión.", "Eso no se le hace a un jubilado. Voy a llamar a mi nieto."],
       "trumped": ["¿Me fallas? A tu edad yo tenía más respeto por los mayores.", "Con triunfo, claro. Así cualquiera.", "Muy bonito. Fallarle a un abuelo. Tu madre estaría orgullosa.", "¡Ay! Me has dado donde más duele: en el orgullo."],
       "zero": ["Una baza de pobres. Ni para un café da.", "Dos cartas y ni un tanto. Qué miseria.", "Esta baza vale lo mismo que la subida de la pensión: nada.", "Cero. Como mi paciencia con el árbitro del domingo."],
-      "twenty": ["¡Las veinte! Todavía me acuerdo de cómo va esto.", "¡Canto veinte! El rey y la sota, juntitos como en el baile del pueblo.", "¡Veinte! Y sin chuleta, que conste.", "¡Las veinte, chaval! Apúntalas tú, que a mí me tiembla el pulso."],
-      "forty": ["¡Las cuarenta! Hoy me sonríe la baraja.", "¡Cuarenta! Las tenía guardadas como el jamón para Navidad.", "¡Las cuarenta! ¡Que se entere todo el bar!", "¡Cuarenta en triunfo! Esto no me pasaba desde el ochenta y dos."],
+      "twenty": ["¡Veinte en {palo}! Todavía me acuerdo de cómo va esto.", "¡Canto veinte en {palo}! El rey y la sota, juntitos como en el baile del pueblo.", "¡Veinte en {palo}! Y sin chuleta, que conste.", "¡Veinte en {palo}, chaval! Apúntalas tú, que a mí me tiembla el pulso."],
+      "forty": ["¡Las cuarenta! Hoy me sonríe la baraja.", "¡Las cuarenta! Las tenía guardadas como el jamón para Navidad.", "¡Las cuarenta! ¡Que se entere todo el bar!", "¡Las cuarenta! Esto no me pasaba desde el ochenta y dos."],
       "youSing": ["¿Cantas? Pues canta, canta, que luego lloras.", "Vaya, vaya. El chaval sabe solfeo.", "Veinte, cuarenta... Yo cantaba en el coro, y mejor.", "Canta lo que quieras. El que ríe el último, ríe mejor."],
       "swap": ["Cambio el siete. Lo que es mío, es mío.", "El siete por el triunfo. Esto es de manual, chaval.", "Siete fuera, triunfo dentro. Truco viejo, pero funciona.", "Hago el cambio. ¿Qué te creías, que no me había dado cuenta?"],
       "arrastre": ["Se acabó el mazo. Ahora a arrastrar, y aquí se ve quién sabe contar.", "Arrastre. Ya no hay sorpresas: asistir, montar o fallar.", "Ahora, cartas vistas. Aquí es donde los abuelos repartimos leña.", "Sin mazo. Ahora te cuento las cartas como cuento las pastillas."],
@@ -25,7 +25,15 @@ const RIVALS = [
       "hurry": ["¿Te has dormido? A mi edad no se puede esperar tanto.", "Tira, hombre, que se me enfría el café.", "Venga, que me está creciendo la barba.", "¿Estás pensando o estás rezando?"],
       "buenas": ["¡Ya estoy en buenas! Ahora empieza lo serio.", "En buenas. El abuelo ya huele la victoria.", "¡Buenas! Ve sacando la cartera, chaval."],
       "playerBuenas": ["¿Ya en buenas? No te emociones, que esto es largo.", "En buenas, ¿eh? Yo también lo estuve, en el setenta y nueve.", "Buenas tú. Pero el que llega a ciento uno es el que gana."],
-      "streak": ["¿Otra? Me estás dejando como un colador.", "Tres seguidas. Voy a cambiar de silla, a ver si es eso.", "Esto es un atraco a mano armada."]
+      "streak": ["¿Otra? Me estás dejando como un colador.", "Tres seguidas. Voy a cambiar de silla, a ver si es eso.", "Esto es un atraco a mano armada."],
+      "mateHello": ["Hoy vamos juntos, pareja. Tú carga, que ya mato yo.", "Pareja, tranquilidad. Que entre los dos sumamos muchas tardes de bar.", "Tú enfrente y yo aquí, como mandan los cánones. ¡A por ellos!"],
+      "mateWin": ["¡Eso es, pareja! ¡A la saca!", "¡Toma ya! Entre los dos no hay quien nos tosa.", "¡Qué baza, pareja! Esta la enmarco y la cuelgo en el bar.", "¡Para nosotros! Hoy los churros los pagan ellos."],
+      "mateLoad": ["¡Bien cargada, pareja! Así da gusto.", "¡Eso, eso! Tú echa, que aquí hay sitio.", "¡Qué generosidad, pareja! Ni mi cuñado en Navidad.", "¡Buena carga! Se nota que sabes de esto."],
+      "mateOops": ["¡Pero pareja, que esa ya era mía!", "¡Que íbamos juntos, pareja! ¿Te presto las gafas?", "Me has matado a mí. A mí, que te invité al café."],
+      "mateLose": ["Nada, pareja, esa se nos ha escapado.", "Ay, pareja, que nos roban la cartera.", "Tranquilidad, pareja. Peor fue la mili.", "Esa ha dolido, pareja. Pásame las pastillas de la tensión."],
+      "mateSing": ["¡Olé esa voz, pareja! ¡Que tiemblen!", "¡Así se canta, pareja! Ni en la rondalla.", "¡Qué cante, pareja! Se me ha puesto la piel de gallina."],
+      "mateVictory": ["¡Ganamos, pareja! ¡Que saquen el vino bueno!", "¡Vaya par de fenómenos! Mañana, a la misma hora.", "¡Partida nuestra! Esto lo cuento yo en el bar un mes entero."],
+      "mateDefeat": ["Hemos perdido, pareja. La culpa, de la baraja, por supuesto.", "Otra vez será, pareja. Los cafés, a medias.", "Nos han ganado. Tú no digas nada, que yo diré que llovía."]
     }
   },
   {
@@ -41,8 +49,8 @@ const RIVALS = [
       "bigLose": ["Vale, eso ha dolido. Me has cazado como a una novata.", "Me has pillado los tantos. Eso no estaba en mis cálculos.", "¡Mi as! Esto en Montecarlo no me pasa.", "Respira, Vera. Respira. Cara de póker."],
       "trumped": ["¿Triunfo? Poco elegante. Pero efectivo.", "Me has fallado. Como mi último novio.", "Un triunfo para cuatro tantos. Qué derroche.", "Me fallas y encima sonríes. Me caes un poquito peor."],
       "zero": ["Baza vacía. Ni para la propina del crupier.", "Cero tantos. Es como ir de farol sin nada.", "Esta baza vale lo que un chicle usado.", "Nada por aquí, nada por allá."],
-      "twenty": ["¡Veinte! Se me va a escapar la sonrisa.", "¡Canto veinte! Pareja servida.", "Veinte. Y la cara de póker, intacta.", "Las veinte. Rey y sota: la pareja más estable que he tenido."],
-      "forty": ["¡Las cuarenta! A ver quién guarda ahora la cara de póker.", "¡Cuarenta! Esto es un full de reyes, cariño.", "Cuarenta en triunfo. Puedes llorar, no te juzgo.", "¡Las cuarenta! En el casino esto me lo pagan con champán."],
+      "twenty": ["¡Veinte en {palo}! Se me va a escapar la sonrisa.", "¡Canto veinte en {palo}! Pareja servida.", "Veinte en {palo}. Y la cara de póker, intacta.", "Veinte en {palo}. Rey y sota: la pareja más estable que he tenido."],
+      "forty": ["¡Las cuarenta! A ver quién guarda ahora la cara de póker.", "¡Las cuarenta! Esto es un full de reyes, cariño.", "Las cuarenta. Puedes llorar, no te juzgo.", "¡Las cuarenta! En el casino esto me lo pagan con champán."],
       "youSing": ["¿Cantas? Te tiembla la ceja cuando ligas pareja.", "Muy bien. Disfruta tus puntos mientras te duren.", "Qué bonito. ¿Quieres un aplauso o una servilleta?", "Cantas. Ya decía yo que te brillaban los ojos."],
       "swap": ["Cambio el siete. Mejoro la mano gratis.", "El siete por el triunfo. En el póker esto sería trampa.", "Cambio. Lo llaman gestión de recursos.", "Fuera el siete. Las cartas pequeñas, a la calle."],
       "arrastre": ["Se acabó el mazo. Ahora se juega a cartas vistas, y ahí soy peligrosa.", "Arrastre. Se acabaron los faroles.", "Sin mazo. Ya sé exactamente lo que tienes. Bueno, casi.", "Arrastre. Mi parte favorita: la de contar."],
@@ -54,7 +62,15 @@ const RIVALS = [
       "hurry": ["¿Necesitas una calculadora? Te presto la mía.", "Las cartas no se juegan solas, cielo.", "Tómate tu tiempo. Yo mientras me hago la manicura.", "El reloj corre. Y yo bostezo."],
       "buenas": ["En buenas. Ahora juego en serio.", "Ya estoy en buenas. Empieza la cuenta atrás.", "Buenas. Huele a victoria, y a perfume caro."],
       "playerBuenas": ["¿Ya en buenas? Te estás confiando, y eso me gusta.", "Buenas para ti. Disfruta el momento.", "En buenas. No está mal para un principiante."],
-      "streak": ["¿Tres seguidas? Vale, ahora tienes toda mi atención.", "Mala racha. En el casino ahora mismo cambiaría de mesa.", "Esto ya no es suerte. Bueno, sí, pero me duele igual."]
+      "streak": ["¿Tres seguidas? Vale, ahora tienes toda mi atención.", "Mala racha. En el casino ahora mismo cambiaría de mesa.", "Esto ya no es suerte. Bueno, sí, pero me duele igual."],
+      "mateHello": ["Hoy te toca conmigo, pareja. Qué suerte tienes.", "Pareja, tú sígueme la jugada y pon cara de póker.", "Vamos juntos. Yo pongo el estilo, y tú, los ases."],
+      "mateWin": ["¡Nuestra! Qué buena pareja hacemos.", "Para nosotros, cariño. Y sin despeinarnos.", "¡Eso es un equipo! Que aprendan ahí a los lados.", "¡Bote para nosotros! Digo, baza."],
+      "mateLoad": ["¡Bien cargada, pareja! Eso sí que es confianza.", "Mmm, qué detalle. Me encantan los regalos.", "¡Así me gusta, pareja! Todo a mi carta.", "Has apostado por mí y has ganado. Listeza se llama eso."],
+      "mateOops": ["Cariño, esa baza ya era nuestra. Nuestra.", "¿Me acabas de matar a mí? Respiro hondo y sigo.", "Pareja, el enemigo está a los lados. No enfrente."],
+      "mateLose": ["Se la llevan. Sonríe, pareja, que no se note.", "Mala mano, pareja. Ya nos la cobraremos con intereses.", "Uf. Esa baza era preciosa. Era.", "Tranquilidad, pareja. Los faroles vienen luego."],
+      "mateSing": ["¡Qué voz, pareja! Me has dejado sin palabras. Casi.", "¡Eso es cantar! Mira qué caras se les han quedado.", "¡Bravo, pareja! Un bis, por favor."],
+      "mateVictory": ["¡Ganamos! Tú y yo, pareja, a Las Vegas.", "Partida nuestra. Éramos demasiado elegantes para perder.", "¡Victoria! Brindemos, pareja, que invitan ellos."],
+      "mateDefeat": ["Hemos perdido, pareja. Pero con muchísima clase.", "Nos ganan. Negaré haber estado en esta mesa.", "Se acabó, pareja. La revancha la quiero para ayer."]
     }
   },
   {
@@ -70,8 +86,8 @@ const RIVALS = [
       "bigLose": ["¡Mis tantos! ¡Me los has robado delante de mis narices!", "Ay, que se me va lo bueno. Mi abuela me estaría riñendo ahora mismo.", "¡Mi as! ¡Con lo que yo lo quería!", "Ay, ay, ay. Esto no se lo cuento a nadie."],
       "trumped": ["¿Me fallas? Eso no se le hace a un amigo.", "Con triunfo, ¿eh? Me la apunto para la revancha.", "¡Hombre! Fallarme a mí, que te invité a la boda.", "Qué falta de cariño, primo. Qué falta de cariño."],
       "zero": ["Baza de cuatro duros. Ni para pipas.", "Cero tantos. Esto parece mi cartera a final de mes.", "Ni un tanto. Más sosa que una boda sin música.", "Nada. Para este viaje no hacían falta alforjas."],
-      "twenty": ["¡Las veinte! Me acaba de alegrar la tarde.", "¡Canto veinte! Ahí estaban mi rey y mi sota, de la mano.", "¡Veinte! Esto ya huele a fiesta.", "¡Las veinte, primo! ¡Que suenen las palmas!"],
-      "forty": ["¡Cuarenta! Esta sí que la voy a apuntar bien grande.", "¡Las cuarenta! Ahora sí que hay fiesta.", "¡Las cuarenta! ¡Que traigan la guitarra!", "¡Cuarenta en triunfo! Esto se lo cuento a toda la familia, primos incluidos."],
+      "twenty": ["¡Veinte en {palo}! Me acaba de alegrar la tarde.", "¡Canto veinte en {palo}! Ahí estaban mi rey y mi sota, de la mano.", "¡Veinte en {palo}! Esto ya huele a fiesta.", "¡Veinte en {palo}, primo! ¡Que suenen las palmas!"],
+      "forty": ["¡Las cuarenta! Esta sí que la voy a apuntar bien grande.", "¡Las cuarenta! Ahora sí que hay fiesta.", "¡Las cuarenta! ¡Que traigan la guitarra!", "¡Las cuarenta! Esto se lo cuento a toda la familia, primos incluidos."],
       "youSing": ["¿Cantas? Ni que estuviéramos en una boda.", "Vaya cante. Te ha salido con arte, no te lo niego.", "Canta, canta. Pero con más arte, primo.", "¿Ese cante? Mi tía canta mejor, y está afónica."],
       "swap": ["Cambio el siete. Pequeñito, pero matón.", "El siete por el triunfo. Esto mi tío lo hacía con los ojos cerrados.", "¡Cambiazo! Y con una sonrisa.", "El siete se va de paseo. El triunfo, para mí."],
       "arrastre": ["Se acabó el mazo. Ahora a arrastrar, que aquí se ve quién sabe.", "Arrastre. Ahora se canta la verdad.", "Sin mazo, primo. Ahora, de frente y sin trampa.", "Arrastre. Aquí ya no hay donde esconderse."],
@@ -83,7 +99,25 @@ const RIVALS = [
       "hurry": ["Primo, ¿tiras o te traigo una silla más cómoda?", "Venga, que se nos acaba la fiesta.", "¡Que tire alguien, por favor!", "¿Tanto te lo piensas? Ni que fueras a pedir la mano."],
       "buenas": ["¡En buenas! Ya huele a victoria.", "¡Buenas, primo! Ahora empieza lo bueno.", "Ya estoy en buenas. Que vaya preparando las palmas la familia."],
       "playerBuenas": ["¿Ya en buenas? Tranquilo, que aún te alcanzo.", "Buenas para ti. Pero la fiesta no ha acabado.", "En buenas, ¿eh? No te vengas arriba."],
-      "streak": ["¿Otra más? Primo, déjame alguna.", "Tres seguidas. Esto no es suerte, es brujería.", "Me estás desplumando como a un pollo de feria."]
+      "streak": ["¿Otra más? Primo, déjame alguna.", "Tres seguidas. Esto no es suerte, es brujería.", "Me estás desplumando como a un pollo de feria."],
+      "mateHello": ["¡Vamos juntos, pareja! ¡Esto va a ser una fiesta!", "Pareja, tú y yo como en las bodas: los últimos en irnos.", "¡Qué bien, contigo! Venga, que hoy ganamos con palmas."],
+      "mateWin": ["¡Olé nosotros, pareja!", "¡Toma, toma! ¡Que suene la música, que es nuestra!", "¡Vaya equipo, pareja! ¡Esto es arte!", "¡Para casa, pareja! ¡Y van sobrados de disgusto!"],
+      "mateLoad": ["¡Bien cargada, pareja! ¡Qué arte tienes!", "¡Eso es, pareja! ¡Echa, echa, que no se desborda!", "¡Ay, qué regalo! Y sin ser mi cumpleaños.", "¡Qué bien me entiendes, pareja! Ni mi primo."],
+      "mateOops": ["¡Pareja, pareja! ¡Que esa era mía!", "¡Ay, que me has matado tú! ¡Eso no se hace en familia!", "¿Pero tú con quién vas, pareja? ¡Que soy yo!"],
+      "mateLose": ["Ay, pareja, que se nos llevan el convite.", "Nada, pareja, la próxima es nuestra. Palabra.", "¡Qué dolor, pareja! Eso pica más que una guindilla.", "Se la llevan. Pero la alegría no nos la quitan, pareja."],
+      "mateSing": ["¡Olé, olé y olé, pareja! ¡Qué cante!", "¡Ese cante, pareja! ¡Que saquen las palmas!", "¡Así se canta! ¡Mi tía te contrata para la boda!"],
+      "mateVictory": ["¡Ganamos, pareja! ¡Esta noche hay fiesta!", "¡Victoria! ¡Dame un abrazo, pareja!", "¡Olé qué pareja! ¡Esto lo celebramos tres días!"],
+      "mateDefeat": ["Hemos perdido, pareja. Pero lo bien que lo hemos pasado.", "Nos han ganado. Venga, pareja, que te invito a unas aceitunas.", "Qué pena, pareja. La próxima, con más arte."]
     }
   }
 ];
+
+// Tu propia voz en la mesa: solo se oye cuando cantas.
+const SELF = {
+  "id": "tu", "name": "Tú",
+  "piper": { "model": "es_ES-davefx-medium", "speaker": 0, "length": 1.0, "pitch": 1.06, "noise": 0.6, "noiseW": 0.8 },
+  "lines": {
+    "twenty": ["¡Veinte en {palo}!", "¡Canto veinte en {palo}!"],
+    "forty": ["¡Las cuarenta!", "¡Canto las cuarenta!"]
+  }
+};

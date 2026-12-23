@@ -56,7 +56,7 @@ jobs:
           python3 herramientas/icono.py
           herramientas/voces.sh salida/voces
 
-      - name: Probar las reglas (500 partidas simuladas) y hacer capturas
+      - name: Probar las reglas (500 partidas simuladas de cada modo) y hacer capturas
         run: |
           gcc -DPREVIEW -O2 app/guinote.c -o preview $(pkg-config --cflags --libs cairo) -lm
           ./preview prueba 500

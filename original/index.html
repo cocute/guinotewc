@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="es">
 <head>
   <meta charset="UTF-8">
@@ -14,15 +14,15 @@
   <link rel="icon" href="assets/icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="assets/icon-192.png">
   <title>Guiñote de Sobremesa</title>
-  <link rel="stylesheet" href="style.css?v=8">
+  <link rel="stylesheet" href="style.css?v=16">
 </head>
 <body>
   <main class="game-shell">
     <header class="topbar">
-      <div class="brand">
+      <button class="brand" id="aboutBtn" aria-label="Acerca de Guiñote de Sobremesa" title="Acerca de">
         <span class="brand-mark" aria-hidden="true">G</span>
-        <span><span class="brand-title">Guiñote</span><span class="brand-sub">DE SOBREMESA</span></span>
-      </div>
+        <span><span class="brand-title">Guiñote</span><span class="brand-sub">DE SOBREMESA</span><span class="brand-by">por Javier Gracia</span></span>
+      </button>
       <div class="top-actions">
         <button class="icon-btn svg-btn" id="appBtn" hidden aria-label="Instalar como app" title="Instalar como app">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -57,7 +57,7 @@
         </div>
         <div class="score-divider"><span id="handLabel">Baza</span><b id="trickCount">1 / 20</b></div>
         <div class="score-person player-score">
-          <div><small>Tú</small><strong id="playerScore">0</strong><em class="tally" id="playerTally">malas</em></div>
+          <div><small id="scoreMe">Tú</small><strong id="playerScore">0</strong><em class="tally" id="playerTally">malas</em></div>
           <span class="status-dot" aria-hidden="true"></span>
         </div>
       </div>
@@ -74,15 +74,36 @@
         </div>
       </div>
 
+      <div class="mesa">
+      <div class="pair-zone" id="pairZone">
+        <div class="seat" data-seat="left">
+          <div class="rival-portrait" id="face-left" aria-hidden="true"><img id="photo-left" alt=""><span class="rival-emote" id="emote-left"></span></div>
+          <strong id="name-left"></strong><small>Rival · <span id="cards-left">6 cartas</span></small>
+        </div>
+        <div class="seat" data-seat="mate">
+          <div class="rival-portrait" id="face-mate" aria-hidden="true"><img id="photo-mate" alt=""><span class="rival-emote" id="emote-mate"></span></div>
+          <strong id="name-mate"></strong><small>Tu pareja · <span id="cards-mate">6 cartas</span></small>
+        </div>
+        <div class="seat" data-seat="right">
+          <div class="rival-portrait" id="face-right" aria-hidden="true"><img id="photo-right" alt=""><span class="rival-emote" id="emote-right"></span></div>
+          <strong id="name-right"></strong><small>Rival · <span id="cards-right">6 cartas</span></small>
+        </div>
+        <p class="pair-line"><b id="pairSpeaker"></b><span id="pairLine"></span></p>
+      </div>
+
       <div class="play-zone">
-        <div class="play-place"><span class="slot-label" id="slotRival">Rival</span><div class="played-slot" id="cpuSlot" aria-label="Carta del rival"></div></div>
+        <div class="play-place place-top"><span class="slot-label" id="slotRival">Rival</span><div class="played-slot" id="cpuSlot" aria-label="Carta del rival"></div></div>
         <div class="deck-zone">
           <div class="deck" id="deck"><span class="deck-count" id="deckCount">28</span></div>
           <div class="trump-wrap">
             <div id="trumpCard"></div><span class="slot-label">Triunfo</span><strong id="trumpSuit"></strong>
           </div>
         </div>
-        <div class="play-place"><span class="slot-label">Tú</span><div class="played-slot" id="playerSlot" aria-label="Tu carta jugada"></div></div>
+        <div class="play-place place-left"><span class="slot-label" id="slot-left"></span><div class="played-slot" id="leftSlot" aria-label="Carta del rival de la izquierda"></div></div>
+        <div class="play-place place-right"><span class="slot-label" id="slot-right"></span><div class="played-slot" id="rightSlot" aria-label="Carta del rival de la derecha"></div></div>
+        <div class="play-place place-me"><span class="slot-label">Tú</span><div class="played-slot" id="playerSlot" aria-label="Tu carta jugada"></div></div>
+      </div>
+
       </div>
 
       <div class="turn-panel">
@@ -110,24 +131,55 @@
       <article><h3>De vueltas</h3><p>Si nadie llega a 101, se juega otra mano <b>conservando los tantos</b>. De vueltas, el primero que alcance 101 se va y gana en ese momento.</p></article>
       <article><h3>Gana bazas</h3><p>El triunfo vence a los demás palos. Si no hay triunfo, manda el palo de salida. Quien gana abre la siguiente baza.</p></article>
       <article><h3>Suma tantos</h3><p>As 11 · Tres 10 · Rey 4 · Sota 3 · Caballo 2. Cada mano reparte 120 tantos y la última baza vale 10 más: las diez de últimas.</p></article>
-      <article><h3>Canta</h3><p>Tras ganar una baza y antes de robar, puedes cantar si tienes Rey y Sota del mismo palo: 40 en triunfo y 20 en otro palo, una vez por palo.</p></article>
+      <article><h3>Canta</h3><p>Si ganas una baza puedes cantar antes de salir a la siguiente, también si la pareja te la completa la carta que robas. Rey y Sota del mismo palo: 40 en triunfo y 20 en otro palo, un cante por baza ganada y una vez por palo. Con la baza en contra no se canta.</p></article>
       <article><h3>Cambia el siete</h3><p>Si ganas una baza con cartas en el mazo y tienes el 7 de triunfo, puedes cambiarlo por la carta de triunfo que está a la vista.</p></article>
       <article><h3>El arrastre</h3><p>Al agotarse el mazo, juega del palo de salida y supera la carta si puedes. Si no tienes ese palo, juega un triunfo si lo tienes.</p></article>
+      <article><h3>2 contra 2</h3><p>Tu pareja se sienta enfrente y sumáis juntos. Si la baza la gana uno, puede cantar o cambiar el siete cualquiera de los dos. En el arrastre, si la baza va para tu pareja basta con asistir: no hay que montar ni fallar.</p></article>
     </div>
+    <p class="credit">Guiñote de Sobremesa · por Javier Gracia</p>
     <button class="primary-btn" id="playBtn">Entendido, a jugar</button>
   </dialog>
 
   <dialog id="rankingDialog" aria-labelledby="rankingTitle">
     <button class="close-dialog" id="closeRanking" aria-label="Cerrar">×</button>
     <h2 id="rankingTitle">Tu ranking</h2>
+    <div class="rank-mode" role="group" aria-label="Modo de juego">
+      <button id="rankSolo" aria-pressed="true">1 contra 1</button>
+      <button id="rankPairs" aria-pressed="false">2 contra 2</button>
+    </div>
     <div class="rank-stats" id="rankStats"></div>
-    <h3 class="rank-heading">Contra cada rival</h3>
+    <h3 class="rank-heading" id="rankWith">Contra cada rival</h3>
     <ol class="rank-rivals" id="rankRivals"></ol>
     <h3 class="rank-heading">Últimas partidas</h3>
     <ul class="rank-history" id="rankHistory"></ul>
     <div class="rank-actions">
       <button class="link-btn" id="resetRanking">Borrar ranking</button>
       <button class="primary-btn" id="closeRanking2">Seguir jugando</button>
+    </div>
+  </dialog>
+
+  <dialog id="aboutDialog" class="about" aria-labelledby="aboutTitle">
+    <button class="close-dialog" id="closeAbout" aria-label="Cerrar">×</button>
+    <div class="about-fan" role="img" aria-label="Abanico de cartas de guiñote: rey de oros, ases de copas, oros y espadas, y sota de oros">
+      <img src="assets/cards/oros-12.webp?v=3" alt="">
+      <img src="assets/cards/copas-1.webp?v=3" alt="">
+      <img src="assets/cards/oros-1.webp?v=3" alt="">
+      <img src="assets/cards/espadas-1.webp?v=3" alt="">
+      <img src="assets/cards/oros-10.webp?v=3" alt="">
+    </div>
+    <h2 id="aboutTitle">Guiñote de Sobremesa</h2>
+    <p class="about-by">Creado por <b>Javier Gracia Boné</b></p>
+    <p class="about-place">Almudévar © 2006</p>
+    <button class="primary-btn" id="okAbout">Seguir jugando</button>
+  </dialog>
+
+  <dialog id="modeDialog" class="mode-dialog" aria-labelledby="modeTitle">
+    <button class="close-dialog" id="closeMode" aria-label="Cerrar">×</button>
+    <h2 id="modeTitle">Nueva partida</h2>
+    <p class="mode-warning" id="modeWarning" hidden>La partida que tienes a medias contará como perdida.</p>
+    <div class="mode-options">
+      <button id="modeSolo"><span class="mode-faces"><img src="assets/rivals/julian.webp" alt=""></span><strong>1 contra 1</strong><small>Tú contra un rival</small></button>
+      <button id="modePairs"><span class="mode-faces"><img src="assets/rivals/vera.webp" alt=""><img src="assets/rivals/julian.webp" alt=""><img src="assets/rivals/dario.webp" alt=""></span><strong>2 contra 2</strong><small>Tú y tu pareja contra dos rivales</small></button>
     </div>
   </dialog>
 
@@ -146,20 +198,22 @@
     <section class="result-card" role="dialog" aria-modal="true" aria-labelledby="resultTitle">
       <span class="result-icon" id="resultIcon" aria-hidden="true">🏆</span>
       <h2 id="resultTitle">¡Victoria!</h2>
-      <div class="final-score"><span>Tú <b id="finalPlayer">0</b></span><i>—</i><span><b id="finalCpu">0</b> <span id="finalRival">Rival</span></span></div>
+      <div class="final-score"><span><span id="finalMe">Tú</span> <b id="finalPlayer">0</b></span><i>—</i><span><b id="finalCpu">0</b> <span id="finalRival">Rival</span></span></div>
       <p id="resultText"></p>
       <p class="result-record" id="resultRecord"></p>
       <button class="primary-btn" id="againBtn">Nueva partida</button>
+      <button class="link-btn mode-link" id="modeBtn" hidden>Cambiar de modo</button>
     </section>
   </div>
   <audio id="rivalVoice" preload="none" playsinline hidden></audio>
-  <script src="rivals.js?v=8"></script>
-  <script src="audio.js?v=8"></script>
-  <script src="fx.js?v=8"></script>
-  <script src="game.js?v=8"></script>
-  <script src="app.js?v=8"></script>
+  <script src="rivals.js?v=16"></script>
+  <script src="audio.js?v=16"></script>
+  <script src="fx.js?v=16"></script>
+  <script src="parejas.js?v=16"></script>
+  <script src="game.js?v=16"></script>
+  <script src="app.js?v=16"></script>
   <script>
-    if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    if ('serviceWorker' in navigator && location.protocol !== 'file:' && location.hostname !== 'appassets.androidplatform.net') {
       addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
     }
   </script>

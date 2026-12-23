@@ -6,6 +6,8 @@ const tableAudio = (() => {
   let speaking = null;
   let priority = 0;
   let queued = null;
+  let hushUntil = 0; // tras el toc toc de las cuarenta nadie habla hasta que acaba
+  const hushTimers = new Set();
   let voicesOff = false;
   try {
     muted = localStorage.getItem('guinote-muted') === '1';
@@ -22,6 +24,9 @@ const tableAudio = (() => {
   }
 
   function stopVoice() {
+    hushTimers.forEach(clearTimeout);
+    hushTimers.clear();
+    hushUntil = 0;
     queued = null;
     if (speaking) speaking.pause();
     speaking = null;
@@ -85,6 +90,7 @@ const tableAudio = (() => {
   function effect(event, delay = 0) {
     vibrate(event);
     if (muted || context?.state !== 'running') return;
+    if (event === 'forty') hushUntil = Date.now() + 700;
     const now = context.currentTime + delay;
     const notes = (list, step = 0.085, length = 0.18, volume = 0.065, type) =>
       list.forEach((frequency, index) => tone(frequency, now + step * index, length, volume, type));
@@ -132,7 +138,15 @@ const tableAudio = (() => {
         notes([440, 554, 659]);
         break;
       case 'forty':
-        notes([392, 494, 587, 784], 0.09, 0.22, 0.07, 'triangle');
+        // Toc, toc con los nudillos por debajo de la mesa, y luego la musiquilla.
+        [0, 0.24].forEach(delay => {
+          tone(165, now + delay, 0.14, 0.4, 'sine', 80);
+          // El altavoz de un móvil no da graves: el golpe de madera va en los medios.
+          tone(430, now + delay, 0.08, 0.32, 'triangle', 230);
+          tone(860, now + delay, 0.035, 0.1, 'triangle', 520);
+          paper(now + delay, 0.05, 0.6, 1100, 'lowpass');
+        });
+        [392, 494, 587, 784].forEach((frequency, i) => tone(frequency, now + 0.62 + i * 0.09, 0.22, 0.05, 'triangle'));
         break;
       case 'arrastre':
         notes([392, 370, 349, 330], 0.11, 0.2, 0.045, 'triangle');
@@ -157,6 +171,7 @@ const tableAudio = (() => {
     clip.src = url;
     clip.volume = 0.92;
     speaking = clip;
+    document.body.dataset.speaker = rival.id; // solo se mueve el retrato de quien habla
     priority = importance;
     const done = () => {
       if (speaking !== clip || clip.getAttribute('src') !== url) return;
@@ -167,7 +182,7 @@ const tableAudio = (() => {
       queued = null;
       if (next && !muted && !voicesOff) play(...next);
     };
-    clip.onplaying = () => { if (speaking === clip) talking(true); };
+    clip.onplaying = () => { if (speaking === clip) talking(rival.id !== 'tu'); };
     clip.onended = done;
     clip.onerror = done;
     clip.play().catch(done);
@@ -175,8 +190,22 @@ const tableAudio = (() => {
 
   // Más importante interrumpe; igual o menos importante espera turno si importa (>= 2) o se descarta.
   function voice(rival, event, index, importance = 1) {
+    const wait = hushUntil - Date.now();
+    if (wait > 0) {
+      // Durante el toc toc se calla quien esté hablando; después van, por orden, los que tenían algo que decir.
+      if (speaking) { speaking.pause(); speaking = null; priority = 0; talking(false); }
+      const timer = setTimeout(() => {
+        hushTimers.delete(timer);
+        hushUntil = 0;
+        voice(rival, event, index, importance);
+      }, wait);
+      hushTimers.add(timer);
+      return;
+    }
     if (muted || voicesOff) {
-      const text = rival.lines?.[event]?.[index] || '';
+      if (rival.id === 'tu') return; // tu voz no tiene retrato que mover
+      document.body.dataset.speaker = rival.id;
+      const text = rival.lines?.[event.split('-')[0]]?.[index] || '';
       return talking(true, Math.min(4, Math.max(1.2, text.length * 0.055)));
     }
     if (!speaking || importance > priority) return play(rival, event, index, importance);

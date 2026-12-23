@@ -1,10 +1,10 @@
 /* Generado por herramientas/frases.py a partir de original/rivals.js. No editar a mano. */
 
 #define NRIVALES 3
-#define NEVENTOS 23
+#define NEVENTOS 31
 #define MAXFRASES 4
-enum { EV_HELLO, EV_THINK, EV_WIN, EV_BIGWIN, EV_CUT, EV_LOSE, EV_BIGLOSE, EV_TRUMPED, EV_ZERO, EV_TWENTY, EV_FORTY, EV_YOUSING, EV_SWAP, EV_ARRASTRE, EV_LAST, EV_LASTLOST, EV_VUELTAS, EV_ENDWIN, EV_ENDLOSE, EV_HURRY, EV_BUENAS, EV_PLAYERBUENAS, EV_STREAK };
-static const char *EV_NOMBRE[NEVENTOS] = { "hello", "think", "win", "bigWin", "cut", "lose", "bigLose", "trumped", "zero", "twenty", "forty", "youSing", "swap", "arrastre", "last", "lastLost", "vueltas", "endWin", "endLose", "hurry", "buenas", "playerBuenas", "streak" };
+enum { EV_HELLO, EV_THINK, EV_WIN, EV_BIGWIN, EV_CUT, EV_LOSE, EV_BIGLOSE, EV_TRUMPED, EV_ZERO, EV_TWENTY, EV_FORTY, EV_YOUSING, EV_SWAP, EV_ARRASTRE, EV_LAST, EV_LASTLOST, EV_VUELTAS, EV_ENDWIN, EV_ENDLOSE, EV_HURRY, EV_BUENAS, EV_PLAYERBUENAS, EV_STREAK, EV_MATEHELLO, EV_MATEWIN, EV_MATELOAD, EV_MATEOOPS, EV_MATELOSE, EV_MATESING, EV_MATEVICTORY, EV_MATEDEFEAT };
+static const char *EV_NOMBRE[NEVENTOS] = { "hello", "think", "win", "bigWin", "cut", "lose", "bigLose", "trumped", "zero", "twenty", "forty", "youSing", "swap", "arrastre", "last", "lastLost", "vueltas", "endWin", "endLose", "hurry", "buenas", "playerBuenas", "streak", "mateHello", "mateWin", "mateLoad", "mateOops", "mateLose", "mateSing", "mateVictory", "mateDefeat" };
 static const char *RIVAL_ID[NRIVALES] = { "julian", "vera", "dario" };
 static const char *RIVAL_NOMBRE[NRIVALES] = { "Julián", "Vera", "Darío" };
 static const char *RIVAL_INICIAL[NRIVALES] = { "J", "V", "D" };
@@ -19,8 +19,8 @@ static const char *FRASES[NRIVALES][NEVENTOS][MAXFRASES] = {
     { "¡Mi as! Me lo quitas como quien le quita un caramelo a un niño.", "Uy, uy, uy. Esa baza me ha dolido más que la rodilla en invierno.", "¡Ay, mi madre! Que me sube la tensión.", "Eso no se le hace a un jubilado. Voy a llamar a mi nieto." }, /* bigLose */
     { "¿Me fallas? A tu edad yo tenía más respeto por los mayores.", "Con triunfo, claro. Así cualquiera.", "Muy bonito. Fallarle a un abuelo. Tu madre estaría orgullosa.", "¡Ay! Me has dado donde más duele: en el orgullo." }, /* trumped */
     { "Una baza de pobres. Ni para un café da.", "Dos cartas y ni un tanto. Qué miseria.", "Esta baza vale lo mismo que la subida de la pensión: nada.", "Cero. Como mi paciencia con el árbitro del domingo." }, /* zero */
-    { "¡Las veinte! Todavía me acuerdo de cómo va esto.", "¡Canto veinte! El rey y la sota, juntitos como en el baile del pueblo.", "¡Veinte! Y sin chuleta, que conste.", "¡Las veinte, chaval! Apúntalas tú, que a mí me tiembla el pulso." }, /* twenty */
-    { "¡Las cuarenta! Hoy me sonríe la baraja.", "¡Cuarenta! Las tenía guardadas como el jamón para Navidad.", "¡Las cuarenta! ¡Que se entere todo el bar!", "¡Cuarenta en triunfo! Esto no me pasaba desde el ochenta y dos." }, /* forty */
+    { "¡Veinte en {palo}! Todavía me acuerdo de cómo va esto.", "¡Canto veinte en {palo}! El rey y la sota, juntitos como en el baile del pueblo.", "¡Veinte en {palo}! Y sin chuleta, que conste.", "¡Veinte en {palo}, chaval! Apúntalas tú, que a mí me tiembla el pulso." }, /* twenty */
+    { "¡Las cuarenta! Hoy me sonríe la baraja.", "¡Las cuarenta! Las tenía guardadas como el jamón para Navidad.", "¡Las cuarenta! ¡Que se entere todo el bar!", "¡Las cuarenta! Esto no me pasaba desde el ochenta y dos." }, /* forty */
     { "¿Cantas? Pues canta, canta, que luego lloras.", "Vaya, vaya. El chaval sabe solfeo.", "Veinte, cuarenta... Yo cantaba en el coro, y mejor.", "Canta lo que quieras. El que ríe el último, ríe mejor." }, /* youSing */
     { "Cambio el siete. Lo que es mío, es mío.", "El siete por el triunfo. Esto es de manual, chaval.", "Siete fuera, triunfo dentro. Truco viejo, pero funciona.", "Hago el cambio. ¿Qué te creías, que no me había dado cuenta?" }, /* swap */
     { "Se acabó el mazo. Ahora a arrastrar, y aquí se ve quién sabe contar.", "Arrastre. Ya no hay sorpresas: asistir, montar o fallar.", "Ahora, cartas vistas. Aquí es donde los abuelos repartimos leña.", "Sin mazo. Ahora te cuento las cartas como cuento las pastillas." }, /* arrastre */
@@ -33,6 +33,14 @@ static const char *FRASES[NRIVALES][NEVENTOS][MAXFRASES] = {
     { "¡Ya estoy en buenas! Ahora empieza lo serio.", "En buenas. El abuelo ya huele la victoria.", "¡Buenas! Ve sacando la cartera, chaval.", NULL }, /* buenas */
     { "¿Ya en buenas? No te emociones, que esto es largo.", "En buenas, ¿eh? Yo también lo estuve, en el setenta y nueve.", "Buenas tú. Pero el que llega a ciento uno es el que gana.", NULL }, /* playerBuenas */
     { "¿Otra? Me estás dejando como un colador.", "Tres seguidas. Voy a cambiar de silla, a ver si es eso.", "Esto es un atraco a mano armada.", NULL }, /* streak */
+    { "Hoy vamos juntos, pareja. Tú carga, que ya mato yo.", "Pareja, tranquilidad. Que entre los dos sumamos muchas tardes de bar.", "Tú enfrente y yo aquí, como mandan los cánones. ¡A por ellos!", NULL }, /* mateHello */
+    { "¡Eso es, pareja! ¡A la saca!", "¡Toma ya! Entre los dos no hay quien nos tosa.", "¡Qué baza, pareja! Esta la enmarco y la cuelgo en el bar.", "¡Para nosotros! Hoy los churros los pagan ellos." }, /* mateWin */
+    { "¡Bien cargada, pareja! Así da gusto.", "¡Eso, eso! Tú echa, que aquí hay sitio.", "¡Qué generosidad, pareja! Ni mi cuñado en Navidad.", "¡Buena carga! Se nota que sabes de esto." }, /* mateLoad */
+    { "¡Pero pareja, que esa ya era mía!", "¡Que íbamos juntos, pareja! ¿Te presto las gafas?", "Me has matado a mí. A mí, que te invité al café.", NULL }, /* mateOops */
+    { "Nada, pareja, esa se nos ha escapado.", "Ay, pareja, que nos roban la cartera.", "Tranquilidad, pareja. Peor fue la mili.", "Esa ha dolido, pareja. Pásame las pastillas de la tensión." }, /* mateLose */
+    { "¡Olé esa voz, pareja! ¡Que tiemblen!", "¡Así se canta, pareja! Ni en la rondalla.", "¡Qué cante, pareja! Se me ha puesto la piel de gallina.", NULL }, /* mateSing */
+    { "¡Ganamos, pareja! ¡Que saquen el vino bueno!", "¡Vaya par de fenómenos! Mañana, a la misma hora.", "¡Partida nuestra! Esto lo cuento yo en el bar un mes entero.", NULL }, /* mateVictory */
+    { "Hemos perdido, pareja. La culpa, de la baraja, por supuesto.", "Otra vez será, pareja. Los cafés, a medias.", "Nos han ganado. Tú no digas nada, que yo diré que llovía.", NULL }, /* mateDefeat */
   },
   { /* vera */
     { "¿Guiñote? Aquí también sé poner cara de póker.", "Veamos qué tal lees la mesa. Yo ya te he leído a ti.", "Hola. Tienes cara de llevar una mano malísima. Y eso que aún no hemos repartido.", "Juguemos. Prometo no contar cartas. Demasiado." }, /* hello */
@@ -44,8 +52,8 @@ static const char *FRASES[NRIVALES][NEVENTOS][MAXFRASES] = {
     { "Vale, eso ha dolido. Me has cazado como a una novata.", "Me has pillado los tantos. Eso no estaba en mis cálculos.", "¡Mi as! Esto en Montecarlo no me pasa.", "Respira, Vera. Respira. Cara de póker." }, /* bigLose */
     { "¿Triunfo? Poco elegante. Pero efectivo.", "Me has fallado. Como mi último novio.", "Un triunfo para cuatro tantos. Qué derroche.", "Me fallas y encima sonríes. Me caes un poquito peor." }, /* trumped */
     { "Baza vacía. Ni para la propina del crupier.", "Cero tantos. Es como ir de farol sin nada.", "Esta baza vale lo que un chicle usado.", "Nada por aquí, nada por allá." }, /* zero */
-    { "¡Veinte! Se me va a escapar la sonrisa.", "¡Canto veinte! Pareja servida.", "Veinte. Y la cara de póker, intacta.", "Las veinte. Rey y sota: la pareja más estable que he tenido." }, /* twenty */
-    { "¡Las cuarenta! A ver quién guarda ahora la cara de póker.", "¡Cuarenta! Esto es un full de reyes, cariño.", "Cuarenta en triunfo. Puedes llorar, no te juzgo.", "¡Las cuarenta! En el casino esto me lo pagan con champán." }, /* forty */
+    { "¡Veinte en {palo}! Se me va a escapar la sonrisa.", "¡Canto veinte en {palo}! Pareja servida.", "Veinte en {palo}. Y la cara de póker, intacta.", "Veinte en {palo}. Rey y sota: la pareja más estable que he tenido." }, /* twenty */
+    { "¡Las cuarenta! A ver quién guarda ahora la cara de póker.", "¡Las cuarenta! Esto es un full de reyes, cariño.", "Las cuarenta. Puedes llorar, no te juzgo.", "¡Las cuarenta! En el casino esto me lo pagan con champán." }, /* forty */
     { "¿Cantas? Te tiembla la ceja cuando ligas pareja.", "Muy bien. Disfruta tus puntos mientras te duren.", "Qué bonito. ¿Quieres un aplauso o una servilleta?", "Cantas. Ya decía yo que te brillaban los ojos." }, /* youSing */
     { "Cambio el siete. Mejoro la mano gratis.", "El siete por el triunfo. En el póker esto sería trampa.", "Cambio. Lo llaman gestión de recursos.", "Fuera el siete. Las cartas pequeñas, a la calle." }, /* swap */
     { "Se acabó el mazo. Ahora se juega a cartas vistas, y ahí soy peligrosa.", "Arrastre. Se acabaron los faroles.", "Sin mazo. Ya sé exactamente lo que tienes. Bueno, casi.", "Arrastre. Mi parte favorita: la de contar." }, /* arrastre */
@@ -58,6 +66,14 @@ static const char *FRASES[NRIVALES][NEVENTOS][MAXFRASES] = {
     { "En buenas. Ahora juego en serio.", "Ya estoy en buenas. Empieza la cuenta atrás.", "Buenas. Huele a victoria, y a perfume caro.", NULL }, /* buenas */
     { "¿Ya en buenas? Te estás confiando, y eso me gusta.", "Buenas para ti. Disfruta el momento.", "En buenas. No está mal para un principiante.", NULL }, /* playerBuenas */
     { "¿Tres seguidas? Vale, ahora tienes toda mi atención.", "Mala racha. En el casino ahora mismo cambiaría de mesa.", "Esto ya no es suerte. Bueno, sí, pero me duele igual.", NULL }, /* streak */
+    { "Hoy te toca conmigo, pareja. Qué suerte tienes.", "Pareja, tú sígueme la jugada y pon cara de póker.", "Vamos juntos. Yo pongo el estilo, y tú, los ases.", NULL }, /* mateHello */
+    { "¡Nuestra! Qué buena pareja hacemos.", "Para nosotros, cariño. Y sin despeinarnos.", "¡Eso es un equipo! Que aprendan ahí a los lados.", "¡Bote para nosotros! Digo, baza." }, /* mateWin */
+    { "¡Bien cargada, pareja! Eso sí que es confianza.", "Mmm, qué detalle. Me encantan los regalos.", "¡Así me gusta, pareja! Todo a mi carta.", "Has apostado por mí y has ganado. Listeza se llama eso." }, /* mateLoad */
+    { "Cariño, esa baza ya era nuestra. Nuestra.", "¿Me acabas de matar a mí? Respiro hondo y sigo.", "Pareja, el enemigo está a los lados. No enfrente.", NULL }, /* mateOops */
+    { "Se la llevan. Sonríe, pareja, que no se note.", "Mala mano, pareja. Ya nos la cobraremos con intereses.", "Uf. Esa baza era preciosa. Era.", "Tranquilidad, pareja. Los faroles vienen luego." }, /* mateLose */
+    { "¡Qué voz, pareja! Me has dejado sin palabras. Casi.", "¡Eso es cantar! Mira qué caras se les han quedado.", "¡Bravo, pareja! Un bis, por favor.", NULL }, /* mateSing */
+    { "¡Ganamos! Tú y yo, pareja, a Las Vegas.", "Partida nuestra. Éramos demasiado elegantes para perder.", "¡Victoria! Brindemos, pareja, que invitan ellos.", NULL }, /* mateVictory */
+    { "Hemos perdido, pareja. Pero con muchísima clase.", "Nos ganan. Negaré haber estado en esta mesa.", "Se acabó, pareja. La revancha la quiero para ayer.", NULL }, /* mateDefeat */
   },
   { /* dario */
     { "Soy Darío. En mi familia nos picamos tanto con el guiñote que hay primos que no se hablan.", "Aquí estoy. ¿Quién se llevará las diez de últimas?", "¡Buenas! Barajo yo, que tengo las manos calientes.", "Vamos allá, primo. Que gane el mejor. O sea, yo." }, /* hello */
@@ -69,8 +85,8 @@ static const char *FRASES[NRIVALES][NEVENTOS][MAXFRASES] = {
     { "¡Mis tantos! ¡Me los has robado delante de mis narices!", "Ay, que se me va lo bueno. Mi abuela me estaría riñendo ahora mismo.", "¡Mi as! ¡Con lo que yo lo quería!", "Ay, ay, ay. Esto no se lo cuento a nadie." }, /* bigLose */
     { "¿Me fallas? Eso no se le hace a un amigo.", "Con triunfo, ¿eh? Me la apunto para la revancha.", "¡Hombre! Fallarme a mí, que te invité a la boda.", "Qué falta de cariño, primo. Qué falta de cariño." }, /* trumped */
     { "Baza de cuatro duros. Ni para pipas.", "Cero tantos. Esto parece mi cartera a final de mes.", "Ni un tanto. Más sosa que una boda sin música.", "Nada. Para este viaje no hacían falta alforjas." }, /* zero */
-    { "¡Las veinte! Me acaba de alegrar la tarde.", "¡Canto veinte! Ahí estaban mi rey y mi sota, de la mano.", "¡Veinte! Esto ya huele a fiesta.", "¡Las veinte, primo! ¡Que suenen las palmas!" }, /* twenty */
-    { "¡Cuarenta! Esta sí que la voy a apuntar bien grande.", "¡Las cuarenta! Ahora sí que hay fiesta.", "¡Las cuarenta! ¡Que traigan la guitarra!", "¡Cuarenta en triunfo! Esto se lo cuento a toda la familia, primos incluidos." }, /* forty */
+    { "¡Veinte en {palo}! Me acaba de alegrar la tarde.", "¡Canto veinte en {palo}! Ahí estaban mi rey y mi sota, de la mano.", "¡Veinte en {palo}! Esto ya huele a fiesta.", "¡Veinte en {palo}, primo! ¡Que suenen las palmas!" }, /* twenty */
+    { "¡Las cuarenta! Esta sí que la voy a apuntar bien grande.", "¡Las cuarenta! Ahora sí que hay fiesta.", "¡Las cuarenta! ¡Que traigan la guitarra!", "¡Las cuarenta! Esto se lo cuento a toda la familia, primos incluidos." }, /* forty */
     { "¿Cantas? Ni que estuviéramos en una boda.", "Vaya cante. Te ha salido con arte, no te lo niego.", "Canta, canta. Pero con más arte, primo.", "¿Ese cante? Mi tía canta mejor, y está afónica." }, /* youSing */
     { "Cambio el siete. Pequeñito, pero matón.", "El siete por el triunfo. Esto mi tío lo hacía con los ojos cerrados.", "¡Cambiazo! Y con una sonrisa.", "El siete se va de paseo. El triunfo, para mí." }, /* swap */
     { "Se acabó el mazo. Ahora a arrastrar, que aquí se ve quién sabe.", "Arrastre. Ahora se canta la verdad.", "Sin mazo, primo. Ahora, de frente y sin trampa.", "Arrastre. Aquí ya no hay donde esconderse." }, /* arrastre */
@@ -83,5 +99,17 @@ static const char *FRASES[NRIVALES][NEVENTOS][MAXFRASES] = {
     { "¡En buenas! Ya huele a victoria.", "¡Buenas, primo! Ahora empieza lo bueno.", "Ya estoy en buenas. Que vaya preparando las palmas la familia.", NULL }, /* buenas */
     { "¿Ya en buenas? Tranquilo, que aún te alcanzo.", "Buenas para ti. Pero la fiesta no ha acabado.", "En buenas, ¿eh? No te vengas arriba.", NULL }, /* playerBuenas */
     { "¿Otra más? Primo, déjame alguna.", "Tres seguidas. Esto no es suerte, es brujería.", "Me estás desplumando como a un pollo de feria.", NULL }, /* streak */
+    { "¡Vamos juntos, pareja! ¡Esto va a ser una fiesta!", "Pareja, tú y yo como en las bodas: los últimos en irnos.", "¡Qué bien, contigo! Venga, que hoy ganamos con palmas.", NULL }, /* mateHello */
+    { "¡Olé nosotros, pareja!", "¡Toma, toma! ¡Que suene la música, que es nuestra!", "¡Vaya equipo, pareja! ¡Esto es arte!", "¡Para casa, pareja! ¡Y van sobrados de disgusto!" }, /* mateWin */
+    { "¡Bien cargada, pareja! ¡Qué arte tienes!", "¡Eso es, pareja! ¡Echa, echa, que no se desborda!", "¡Ay, qué regalo! Y sin ser mi cumpleaños.", "¡Qué bien me entiendes, pareja! Ni mi primo." }, /* mateLoad */
+    { "¡Pareja, pareja! ¡Que esa era mía!", "¡Ay, que me has matado tú! ¡Eso no se hace en familia!", "¿Pero tú con quién vas, pareja? ¡Que soy yo!", NULL }, /* mateOops */
+    { "Ay, pareja, que se nos llevan el convite.", "Nada, pareja, la próxima es nuestra. Palabra.", "¡Qué dolor, pareja! Eso pica más que una guindilla.", "Se la llevan. Pero la alegría no nos la quitan, pareja." }, /* mateLose */
+    { "¡Olé, olé y olé, pareja! ¡Qué cante!", "¡Ese cante, pareja! ¡Que saquen las palmas!", "¡Así se canta! ¡Mi tía te contrata para la boda!", NULL }, /* mateSing */
+    { "¡Ganamos, pareja! ¡Esta noche hay fiesta!", "¡Victoria! ¡Dame un abrazo, pareja!", "¡Olé qué pareja! ¡Esto lo celebramos tres días!", NULL }, /* mateVictory */
+    { "Hemos perdido, pareja. Pero lo bien que lo hemos pasado.", "Nos han ganado. Venga, pareja, que te invito a unas aceitunas.", "Qué pena, pareja. La próxima, con más arte.", NULL }, /* mateDefeat */
   },
+};
+static const char *TU_FRASES[2][2] = {
+    { "¡Veinte en {palo}!", "¡Canto veinte en {palo}!" }, /* twenty */
+    { "¡Las cuarenta!", "¡Canto las cuarenta!" }, /* forty */
 };

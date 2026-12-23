@@ -14,7 +14,8 @@ const SAVE_KEY = 'guinote-partida-v2';
 const GESTURES = {
   bigWin: 'cheer', cut: 'cut', last: 'cheer', endWin: 'champ', swap: 'sly', twenty: 'twenty', forty: 'forty',
   bigLose: 'ouch', trumped: 'angry', lastLost: 'lose', endLose: 'lose', zero: 'meh', youSing: 'skeptic',
-  arrastre: 'think', vueltas: 'cheer', hurry: 'hurry', buenas: 'cool', playerBuenas: 'skeptic', streak: 'ouch'
+  arrastre: 'think', vueltas: 'cheer', hurry: 'hurry', buenas: 'cool', playerBuenas: 'skeptic', streak: 'ouch',
+  mateHello: 'hello', mateWin: 'cheer', mateLoad: 'win', mateOops: 'angry', mateLose: 'ouch', mateSing: 'cheer', mateVictory: 'champ', mateDefeat: 'lose'
 };
 // Emoticono que salta junto al retrato; algunos gestos cambian según el carácter de cada rival.
 const EMOTES = {
@@ -29,9 +30,21 @@ let state={}, timers=[];
 const $=s=>document.querySelector(s);
 const els={cpuHand:$('#cpuHand'),playerHand:$('#playerHand'),cpuSlot:$('#cpuSlot'),playerSlot:$('#playerSlot'),deck:$('#deck'),deckCount:$('#deckCount'),trumpCard:$('#trumpCard'),cpuScore:$('#cpuScore'),playerScore:$('#playerScore'),trickCount:$('#trickCount'),message:$('#message'),canteActions:$('#canteActions'),phase:$('#phaseLabel'),cpuCards:$('#cpuCardsLabel'),playerCards:$('#playerCardsLabel'),result:$('#resultOverlay')};
 
-function shuffle(a){for(let i=a.length-1;i;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
+function shuffle(a){for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
 function makeDeck(){return shuffle(FULL_DECK.slice())}
 let rivalRotation = [];
+
+// Asientos: en el 1 contra 1, tú y el rival. En el 2 contra 2, los cuatro de PAIR_SEATS; los tantos van por bandos (sideOf).
+const seats = () => state.pairs ? PAIR_SEATS : ['player', 'cpu'];
+const nextSeat = who => state.pairs ? nextPairSeat(who) : otherSide(who);
+const teamOf = who => state.pairs ? [who, PAIR_MATE[who]] : [who];
+const personOf = who => state.pairs ? state.cast[who] : state.rival;
+const nameOf = who => who === 'player' ? 'tú' : personOf(who).name;
+const sideName = side => side === 'player' ? 'vuestra pareja' : state.pairs ? `${nameOf('right')} y ${nameOf('left')}` : state.rival.name;
+const anyRival = () => state.pairs ? (Math.random() < 0.5 ? 'right' : 'left') : 'cpu';
+const handsEmpty = () => seats().every(who => !state[who].length);
+const stockLive = () => Boolean(state.stock.length || state.trump);
+const bySeat = make => Object.fromEntries(seats().map(who => [who, make(who)]));
 
 function nextRival(previous) {
   if (!rivalRotation.length) {
@@ -42,28 +55,31 @@ function nextRival(previous) {
 }
 
 // Saca las frases como de un saco: no repite ninguna hasta haber dicho todas las de esa situación.
-function pickLine(event) {
-  const { rival, lastLines } = state;
+function pickLine(event, seat = anyRival()) {
+  const { lastLines } = state;
+  const rival = personOf(seat);
+  const key = state.pairs ? `${seat}:${event}` : event;
   const count = rival.lines[event].length;
-  let bag = lastLines[event];
+  let bag = lastLines[key];
   if (!Array.isArray(bag) || !bag.length) {
     const previous = Array.isArray(bag) ? bag.last : undefined;
     bag = shuffle([...Array(count).keys()]);
     if (count > 1 && bag[bag.length - 1] === previous) bag.unshift(bag.pop());
-    lastLines[event] = bag;
+    lastLines[key] = bag;
   }
   const index = bag.pop();
   bag.last = index;
   return index;
 }
 
-function reactRival(event, speak = true, importance = 1) {
-  const { rival } = state;
+// En las veinte se dice el palo («¡Veinte en oros!»); las cuarenta son siempre en triunfo. La frase lleva {palo} y hay una voz por palo.
+function reactRival(event, speak = true, importance = 1, suit = '', seat = anyRival()) {
+  const rival = personOf(seat);
   const choices = rival.lines[event];
-  const index = pickLine(event);
+  const index = pickLine(event, seat);
   const gesture = GESTURES[event] || event;
-  const portrait = $('#rivalPortrait');
-  const emote = $('#rivalEmote');
+  const portrait = portraitOf(seat);
+  const emote = state.pairs ? $(`#emote-${seat}`) : $('#rivalEmote');
   const line = $('#rivalLine');
   portrait.dataset.gesture = '';
   portrait.dataset.big = '';
@@ -76,12 +92,19 @@ function reactRival(event, speak = true, importance = 1) {
   emote.textContent = (typeof face === 'object' ? face[rival.id] : face) || '';
   emote.dataset.show = String(Boolean(emote.textContent));
   line.dataset.pop = 'true';
-  line.textContent = choices[index];
+  line.textContent = choices[index].replace('{palo}', suit);
+  state.speaker = rival.name;
+  if (state.pairs) {
+    $('#pairSpeaker').textContent = `${rival.name}: `;
+    $('#pairLine').textContent = line.textContent;
+  }
   if (speak) {
-    tableAudio.voice(rival, event, index, importance);
+    tableAudio.voice(rival, suit ? `${event}-${suit}` : event, index, importance);
     state.lastSpoke = state.trick;
   }
+  return { rival, event, index };
 }
+const portraitOf = seat => state.pairs ? $(`#face-${seat}`) : $('#rivalPortrait');
 
 function resetTimers() {
   timers.forEach(clearTimeout);
@@ -96,33 +119,55 @@ function showRival(rival) {
   $('#rivalImage').src = `assets/rivals/${rival.id}.webp`;
 }
 
-// Nueva partida completa: rival nuevo y marcador a cero.
-function newGame(speak = false) {
+// Coloca a cada personaje en su sitio y adapta los rótulos al modo de juego.
+function showTable() {
+  const { pairs, cast } = state;
+  document.body.dataset.pairs = String(Boolean(pairs));
+  showRival(state.rival);
+  $('#scoreMe').textContent = $('#finalMe').textContent = pairs ? 'Nosotros' : 'Tú';
+  if (!pairs) return;
+  $('#scoreRival').textContent = $('#finalRival').textContent = 'Ellos';
+  $('#slotRival').textContent = cast.mate.name;
+  for (const seat of ['left', 'mate', 'right']) {
+    $(`#name-${seat}`).textContent = cast[seat].name;
+    portraitOf(seat).dataset.rival = cast[seat].id;
+    $(`#photo-${seat}`).src = `assets/rivals/${cast[seat].id}.webp`;
+    if (seat !== 'mate') $(`#slot-${seat}`).textContent = cast[seat].name;
+  }
+}
+
+// Nueva partida completa: personajes nuevos y marcador a cero. En el 2 contra 2 va rotando quién es tu pareja.
+function newGame(speak = false, pairs = state.pairs ?? savedMode() === 'parejas') {
   resetTimers();
   fx('stop');
   tableAudio.stopVoice();
-  const rival = nextRival(state.rival);
+  const picked = nextRival(state.pairs ? state.cast.mate : state.rival);
+  const [right, left] = pairs ? shuffle(RIVALS.filter(one => one !== picked)) : [];
+  const rival = pairs ? right : picked;
   state = {
-    rival, lastLines: {}, greetingPending: !speak, lastSpoke: -9, buenasSaid: { player: false, cpu: false },
+    pairs, rival, cast: pairs ? { right, mate: picked, left } : { cpu: rival },
+    lastLines: {}, greetingPending: !speak, lastSpoke: -9, buenasSaid: { player: false, cpu: false },
     scores: { player: 0, cpu: 0 }, hand: 1, vueltas: false, leader: 'player', matchOver: false
   };
-  showRival(rival);
+  showTable();
   dealHand();
-  reactRival('hello', speak);
+  state.greeting = pairs ? reactRival('mateHello', speak, 1, '', 'mate') : reactRival('hello', speak);
   render();
-  setMessage('Tu turno', 'Partida a 101 · elige una carta');
+  setMessage('Tu turno', pairs ? `Vas con ${picked.name} · elige una carta` : 'Partida a 101 · elige una carta');
 }
+const MODE_KEY = 'guinote-modo';
+function savedMode() { try { return localStorage.getItem(MODE_KEY); } catch { return null; } }
 
 // Reparte una mano. Los tantos de la partida (state.scores) se conservan entre manos.
 function dealHand() {
   const deck = makeDeck();
   const trump = deck.pop();
-  Object.assign(state, {
-    player: deck.splice(0, 6), cpu: deck.splice(0, 6), trump, trumpSuit: trump.suit,
+  Object.assign(state, bySeat(() => deck.splice(0, 6)), {
+    trump, trumpSuit: trump.suit,
     stock: deck, table: [], seen: [], turn: state.leader, lastTrickWinner: null, lastTrickPoints: 0,
     canteRight: null, tricksWon: { player: 0, cpu: 0 }, handScores: { player: 0, cpu: 0 },
-    announced: { player: new Set(), cpu: new Set() }, pendingCante: null,
-    trick: 1, busy: false, ended: false, betweenHands: false, arrastreAnnounced: false, keyboardPlay: false,
+    announced: bySeat(() => new Set()), known: bySeat(() => []), voids: bySeat(() => new Set()), pendingCante: null,
+    canteDeclined: false, swapSkipped: false, oops: false, trick: 1, busy: false, ended: false, betweenHands: false, arrastreAnnounced: false, keyboardPlay: false,
     pairNotified: new Set(), cpuLostRun: 0, crossedBuenas: null, turnSince: 0, hurried: false
   });
   els.result.hidden = true;
@@ -134,11 +179,11 @@ function startNextHand() {
   resetTimers();
   state.hand++;
   state.vueltas = true;
-  state.leader = otherSide(state.leader);
+  state.leader = nextSeat(state.leader);
   dealHand();
   render();
-  if (state.turn === 'cpu') {
-    setMessage(`De vueltas · sale ${state.rival.name}`, `Gana quien llegue antes a ${TARGET}`);
+  if (state.turn !== 'player') {
+    setMessage(`De vueltas · sale ${nameOf(state.turn)}`, `Gana quien llegue antes a ${TARGET}`);
     later(cpuPlay, 1100);
   } else {
     setMessage('De vueltas · sales tú', `Gana quien llegue antes a ${TARGET}`);
@@ -213,7 +258,7 @@ function renderHand(who) {
       element.addEventListener('click', event => {
         tableAudio.unlock();
         if (state.greetingPending) {
-          tableAudio.voice(state.rival, 'hello', state.lastLines.hello ?? 0, 1);
+          tableAudio.voice(state.greeting.rival, state.greeting.event, state.greeting.index, 1);
           state.greetingPending = false;
         }
         state.keyboardPlay = event.detail === 0;
@@ -236,13 +281,15 @@ function renderScore(who) {
 }
 
 function render() {
-  document.body.dataset.turn = state.turn;
+  document.body.dataset.turn = sideOf(state.turn);
+  document.body.dataset.seat = state.turn;
   document.body.dataset.busy = String(state.busy);
-  renderHand('cpu');
+  if (state.pairs) for (const seat of ['left', 'mate', 'right']) $(`#cards-${seat}`).textContent = `${state[seat].length} carta${state[seat].length === 1 ? '' : 's'}`;
+  else renderHand('cpu');
   renderHand('player');
   renderScore('player');
   renderScore('cpu');
-  els.trickCount.textContent = `${Math.min(state.trick, 20)} / 20`;
+  els.trickCount.textContent = `${Math.min(state.trick, state.pairs ? 10 : 20)} / ${state.pairs ? 10 : 20}`;
   $('#handLabel').textContent = state.vueltas ? (state.hand > 2 ? `Vueltas ${state.hand - 1}` : 'De vueltas') : 'Baza';
   const remaining = state.stock.length + Number(Boolean(state.trump));
   els.deckCount.textContent = remaining;
@@ -250,9 +297,9 @@ function render() {
   $('#trumpSuit').textContent = SUITS[state.trumpSuit].name;
   els.trumpCard.replaceChildren(...(state.trump ? [cardEl(state.trump)] : []));
   document.body.dataset.phase = remaining ? 'libre' : 'arrastre';
-  els.phase.textContent = remaining ? `A ${TARGET} · fase libre, cualquier palo` : 'Arrastre · asiste, monta o falla si puedes';
+  els.phase.textContent = remaining ? `A ${TARGET} · fase libre, cualquier palo` : state.pairs ? 'Arrastre · si la baza es vuestra, basta con asistir' : 'Arrastre · asiste, monta o falla si puedes';
   $('#lastTrick').textContent = state.lastTrickWinner
-    ? `Última baza: ${state.lastTrickWinner === 'player' ? 'tú' : state.rival.name} · ${state.lastTrickPoints} tantos`
+    ? `Última baza: ${nameOf(state.lastTrickWinner)} · ${state.lastTrickPoints} tantos`
     : '';
   renderTable();
   notifyPairs();
@@ -267,116 +314,195 @@ function notifyPairs() {
   const fresh = eligibleCantes('player').filter(suit => !state.pairNotified.has(suit));
   if (!fresh.length) return;
   fresh.forEach(suit => state.pairNotified.add(suit));
-  if (state.pendingCante) return; // ya se le está ofreciendo cantar
+  if (state.pendingCante || (hasCanteRight('player') && !state.canteDeclined)) return; // ya se le está ofreciendo (o se le va a ofrecer) cantar
   const suit = fresh[0];
-  const points = cantePoints(suit);
-  toast(`Tienes las ${points} en ${points === 40 ? 'triunfo' : SUITS[suit].name}: gana una baza sin jugar el Rey ni la Sota para cantarlas`);
+  toast(`Tienes ${canteName(suit)}: ${state.pairs ? 'ganad' : 'gana'} una baza sin jugar el Rey ni la Sota para cantarlas`);
 }
-function renderTable(){[els.cpuSlot,els.playerSlot].forEach((el,i)=>{el.querySelectorAll('.card').forEach(c=>c.remove());const who=i?'player':'cpu',p=state.table.find(x=>x.who===who);if(p)el.appendChild(cardEl(p.card))})}
+function renderTable() {
+  const best = state.pairs && state.table.length > 1 ? winningEntry(state.table, state.trumpSuit) : null;
+  const slots = state.pairs ? { mate: els.cpuSlot, player: els.playerSlot, left: $('#leftSlot'), right: $('#rightSlot') }
+    : { cpu: els.cpuSlot, player: els.playerSlot };
+  for (const [who, slot] of Object.entries(slots)) {
+    slot.querySelectorAll('.card').forEach(card => card.remove());
+    const entry = state.table.find(one => one.who === who);
+    slot.dataset.best = String(Boolean(best) && best === entry);
+    if (entry) slot.appendChild(cardEl(entry.card));
+  }
+}
 function setMessage(main,sub='',cls=''){els.message.className=`message ${cls}`;els.message.innerHTML=`<span>${main}</span><small>${sub}</small>`}
 function legalCards(who) {
   const hand = state[who];
-  return state.table.length && !state.stock.length && !state.trump
-    ? legalDragHand(hand, state.table[0].card)
-    : hand;
+  if (!state.table.length || stockLive()) return hand;
+  return state.pairs ? legalPairCards(hand, state.table, who, state.trumpSuit) : legalDragHand(hand, state.table[0].card);
 }
 function playCard(who, id) {
   if (state.busy || state.ended || state.turn !== who) return;
-  const card = legalCards(who).find(card => card.id === id);
-  if (!card) return toast('En arrastre debes asistir, montar o fallar si puedes.');
+  const legal = legalCards(who);
+  const card = legal.find(card => card.id === id);
+  if (!card) return toast(state.pairs ? 'En arrastre debes asistir y, si la baza no es vuestra, montar o fallar.' : 'En arrastre debes asistir, montar o fallar si puedes.');
+  if (state.pairs) notePairPlay(who, card, legal);
   state[who].splice(state[who].indexOf(card), 1);
   state.table.push({ who, card });
   if (who === 'player') state.turnSince = 0;
   tableAudio.effect('card');
-  if (state.table.length === 2) {
+  if (state.table.length === seats().length) {
     state.busy = true;
     setMessage('Baza en juego');
-    later(resolveTrick, 800);
+    later(resolveTrick, state.pairs ? 1100 : 800);
   } else {
-    state.turn = otherSide(who);
-    if (state.turn === 'cpu') {
-      $('#rivalPortrait').dataset.gesture = 'think';
+    state.turn = nextSeat(who);
+    if (state.turn !== 'player') {
+      portraitOf(state.turn).dataset.gesture = 'think';
       // Duda cuando le sacas algo gordo o el triunfo.
       const tough = POINTS[card.rank] >= 10 || card.suit === state.trumpSuit;
-      if (state.trick > 1 && state.trick - state.lastSpoke > 2 && Math.random() < (tough ? 0.3 : 0.08)) reactRival('think');
-      setMessage(`Turno de ${state.rival.name}`, 'Pensando…');
+      if (!state.pairs && state.trick > 1 && state.trick - state.lastSpoke > 2 && Math.random() < (tough ? 0.3 : 0.08)) reactRival('think');
+      setMessage(`Turno de ${nameOf(state.turn)}`, 'Pensando…');
       later(cpuPlay, tough ? 950 : 650);
     } else {
-      setMessage('Tu turno', 'Responde a la carta');
+      setMessage('Tu turno', state.pairs && sideOf(winningEntry(state.table, state.trumpSuit).who) === 'player' ? 'La baza va para vosotros' : 'Responde a la carta');
     }
   }
   render();
 }
+// Apunta lo que todos ven: palos que no tiene, cartas conocidas que ya ha soltado y si te comes sin necesidad la baza de tu pareja.
+function notePairPlay(who, card, legal) {
+  const { table, trumpSuit } = state;
+  if (!stockLive()) revealedVoids(card, table, who, trumpSuit).forEach(suit => state.voids[who].add(suit));
+  state.known[who] = state.known[who].filter(one => one !== card);
+  if (who !== 'player' || table.length !== 3) return;
+  const best = winningEntry(table, trumpSuit);
+  state.oops = best.who === 'mate' && beatsOnTable(card, best.card, trumpSuit) && legal.some(one => !beatsOnTable(one, best.card, trumpSuit));
+}
 function beats(a,b,lead){if(a.suit===b.suit)return POWER[a.rank]>POWER[b.rank];if(a.suit===state.trumpSuit&&b.suit!==state.trumpSuit)return true;if(b.suit===state.trumpSuit)return false;return a.suit===lead}
-function winnerOfTrick(){const [a,b]=state.table;return beats(b.card,a.card,a.card.suit)?b.who:a.who}
+const winnerOfTrick = () => winningEntry(state.table, state.trumpSuit).who;
 function canteSuits(hand) {
   return SUIT_ORDER.filter(suit => hand.some(c => c.suit === suit && c.rank === 12)
     && hand.some(c => c.suit === suit && c.rank === 10));
 }
 
-// Probabilidad de que el contrario tenga alguna carta que gane a esta si la sacamos (con el mazo vivo puede no asistir).
-function beatChance(card, unseen, handSize) {
-  const beaters = unseen.filter(other => beats(other, card, card.suit)).length;
-  let none = 1;
-  for (let i = 0; i < handSize; i++) none *= Math.max(0, unseen.length - beaters - i) / (unseen.length - i);
-  return 1 - none;
-}
+// Con el mazo vivo, el rival no decide por costes fijos: imagina repartos posibles de las cartas que no ha visto
+// (nunca mira la mano del jugador), juega el resto de la mano con cada carta y se queda con la que mejor acaba.
+// Así sopesa si le compensa gastar un triunfo o dejar pasar un as, un tres o un rey para descartarse,
+// guardar los triunfos altos o proteger un cante.
+const IMAGINED_DEALS = 60;
 
-function chooseStockCard(cards, lead) {
-  const cantes = canteSuits(cards).filter(suit => !state.announced.cpu.has(suit));
-  const late = state.stock.length <= 8;
-  const unseen = FULL_DECK.filter(card => !state.seen.includes(card) && !cards.includes(card)
-    && card.id !== lead?.id && card.id !== state.trump?.id);
-  // De vueltas gana quien llega antes a 101: se juega a sumar, no a guardar.
-  const race = state.vueltas;
-  const need = TARGET - state.scores.cpu;
-  const threat = TARGET - state.scores.player;
-  const opponentCards = state.player.length;
-  const value = card => {
-    const trump = card.suit === state.trumpSuit;
-    const points = POINTS[card.rank];
-    const breaksCante = cantes.includes(card.suit) && (card.rank === 12 || card.rank === 10);
-    const canteCost = breaksCante ? (trump ? 26 : 15) : 0;
-    const trumpCost = (trump ? (late ? 4 : 7) + POWER[card.rank] * 0.65 : 0) * (race ? 0.5 : 1);
-    const strengthCost = POWER[card.rank] * 0.32;
-    // Cante que seguiría en la mano tras jugar esta carta: se canta nada más ganar la baza.
-    const keptCante = Math.max(0, ...cantes.filter(suit => suit !== card.suit || !breaksCante).map(cantePoints));
-    if (lead) {
-      const given = POINTS[lead.rank] + points;
-      if (!beats(card, lead, lead.suit)) {
-        // Si perder esta baza le da los 101 al contrario, cualquier carta que no gane es la peor.
-        if (race && given >= threat) return -1000 - points;
-        return -points * (race ? 1.5 : 1) - trumpCost - canteCost - strengthCost;
-      }
-      const capture = POINTS[lead.rank];
-      if (race && given + keptCante >= need) return 1000 - strengthCost - trumpCost; // la baza que gana la partida
-      const raceBonus = race ? 0.8 * given + (threat <= 30 ? 6 : 0) : 0;
-      return capture + (keptCante ? 12 : 1.6) + raceBonus - trumpCost - canteCost - strengthCost;
+function weighStockCard(cards, lead) {
+  if (cards.length === 1) return cards[0];
+  // Copias locales: esto se repite miles de veces por jugada.
+  const { trumpSuit, vueltas } = state;
+  const tantos = POINTS;
+  const power = POWER;
+  const target = TARGET;
+  const wins = (card, first) => card.suit === first.suit ? power[card.rank] > power[first.rank] : card.suit === trumpSuit;
+  const worth = suit => suit === trumpSuit ? 40 : 20;
+  const pairs = (hand, sung) => {
+    const found = [];
+    for (const king of hand) {
+      if (king.rank !== 12 || sung.has(king.suit)) continue;
+      for (const jack of hand) if (jack.rank === 10 && jack.suit === king.suit) found.push(king.suit);
     }
-
-    if (race) {
-      // Salir: cuenta lo que se embolsa si nadie la supera y lo que regala si se la ganan.
-      const safe = 1 - beatChance(card, unseen, opponentCards);
-      const bank = points + 1.5 + keptCante;
-      if (safe > 0.97 && bank >= need) return 1000 - strengthCost;
-      const risk = (points + 4) * (threat <= 25 ? 2 : 1);
-      return safe * bank * 1.2 - (1 - safe) * risk - trumpCost - canteCost - strengthCost * 0.5
-        + (keptCante && safe > 0.6 ? 6 : 0);
-    }
-
-    const higherUnseen = unseen.some(other => other.suit === card.suit && POWER[other.rank] > POWER[card.rank]);
-    const holdsHigher = cards.some(other => other.suit === card.suit && POWER[other.rank] > POWER[card.rank]);
-    const controlsSuit = !higherUnseen && !holdsHigher;
-    const shortSuit = !trump && cards.filter(other => other.suit === card.suit).length === 1;
-    return (controlsSuit ? (trump ? 2 : 5) : 0) + (shortSuit ? 1.2 : 0)
-      - points * (controlsSuit ? 0.4 : 1.2) - trumpCost - canteCost - strengthCost;
+    return found;
   };
-  return cards.reduce((best, card) => value(card) > value(best) ? card : best);
+  const ownIds = new Set(cards.map(card => card.id));
+  const seen = new Set(state.seen.map(card => card.id));
+  // Lo que el jugador ha cantado se sabe que lo tiene mientras no lo juegue.
+  const shown = [...state.announced.player].flatMap(suit => [12, 10].map(rank => CARD_BY_ID[`${suit}-${rank}`]))
+    .filter(card => !seen.has(card.id) && card.id !== lead?.id);
+  const hidden = FULL_DECK.filter(card => !seen.has(card.id) && !ownIds.has(card.id) && card.id !== lead?.id
+    && card.id !== state.trump?.id && !shown.includes(card));
+  const opponentCards = state.player.length;
+  const missing = vueltas ? target - state.scores.cpu : Infinity;
+  const totals = cards.map(card => -IMAGINED_DEALS * bigTrumpCost(card, lead ? [{ card: lead }] : [], trumpSuit, false, missing));
+  for (let deal = 0; deal < IMAGINED_DEALS; deal++) {
+    const mix = shuffle(hidden.slice());
+    const player = [...shown, ...mix.splice(0, opponentCards - shown.length)];
+    const stock = state.trump ? [state.trump, ...mix] : mix;
+    cards.forEach((card, i) => { totals[i] += imagineHand(card, lead, cards, player, stock); });
+  }
+  let choice = 0;
+  cards.forEach((card, i) => { if (totals[i] > totals[choice]) choice = i; });
+  return cards[choice];
+
+  // Juega la mano hasta el final con unas reglas sencillas para los dos y devuelve cómo le ha ido al rival.
+  function imagineHand(firstCard, firstLead, cpuCards, playerCards, stockCards) {
+    const hands = { cpu: cpuCards.slice(), player: playerCards.slice() };
+    const stock = stockCards.slice(); // la muestra es la primera: se roba la última
+    const scores = { ...state.scores };
+    const sung = { cpu: new Set(state.announced.cpu), player: new Set(state.announced.player) };
+    let tricks = 0;
+    let leader = firstLead ? 'player' : 'cpu';
+    let opening = firstLead;
+    let planned = firstCard;
+    const play = (who, first) => {
+      const card = who === 'cpu' && planned ? planned : imagineCard(hands[who], first, sung[who], stock.length,
+        vueltas ? target - scores[who] : Infinity, vueltas ? target - scores[who === 'cpu' ? 'player' : 'cpu'] : Infinity);
+      if (who === 'cpu') planned = null;
+      hands[who].splice(hands[who].indexOf(card), 1);
+      return card;
+    };
+    for (;;) {
+      tricks++;
+      const first = opening || play(leader);
+      opening = null;
+      const follower = leader === 'cpu' ? 'player' : 'cpu';
+      const second = play(follower, first);
+      if (wins(second, first)) leader = follower;
+      scores[leader] += tantos[first.rank] + tantos[second.rank];
+      if (vueltas && scores[leader] >= target) break;
+      const hand = hands[leader];
+      if (stock.length > 1 && power[stock[0].rank] > power[7]) {
+        const seven = hand.findIndex(card => card.suit === trumpSuit && card.rank === 7);
+        if (seven >= 0) [hand[seven], stock[0]] = [stock[0], hand[seven]];
+      }
+      if (stock.length > 1) { hand.push(stock.pop()); hands[leader === 'cpu' ? 'player' : 'cpu'].push(stock.pop()); }
+      if (!hands.cpu.length || !hands.player.length) { scores[leader] += 10; break; }
+      const song = pairs(hand, sung[leader]).sort((a, b) => worth(b) - worth(a))[0];
+      if (song) {
+        sung[leader].add(song);
+        scores[leader] += worth(song);
+        if (vueltas && scores[leader] >= target) break;
+      }
+    }
+    const margin = scores.cpu - scores.player;
+    // De vueltas solo importa llegar antes a 101, y mejor cuanto antes.
+    if (vueltas) return Math.sign(margin) * (1 - tricks * 0.005);
+    // En la ida cuentan los tantos de ventaja y, si alguien llega a 101, la partida entera.
+    const decided = Math.max(scores.cpu, scores.player) >= target;
+    return Math.tanh(margin / 45) + (decided ? Math.sign(margin) * 0.6 : 0);
+  }
+
+  function imagineCard(hand, first, sung, stockLeft, gap, theirGap) {
+    const cantes = pairs(hand, sung);
+    const legal = first && !stockLeft ? legalDragHand(hand, first) : hand;
+    let best = legal[0];
+    let bestValue = -Infinity;
+    for (const card of legal) {
+      const trump = card.suit === trumpSuit;
+      const points = tantos[card.rank];
+      const breaks = (card.rank === 12 || card.rank === 10) && cantes.includes(card.suit);
+      const keep = (trump ? 5 + power[card.rank] * 0.9 : power[card.rank] * 0.3) + (breaks ? worth(card.suit) * 0.6 : 0);
+      let value;
+      if (first) {
+        value = wins(card, first)
+          ? tantos[first.rank] + (trump ? 0 : points) + (cantes.length > Number(breaks) ? 12 : 1.5) - keep
+          : -points - tantos[first.rank] * 0.2 - keep;
+      } else if (stockLeft) value = -points * 1.2 - keep;
+      else value = trump ? power[card.rank] - 4 : (points >= 10 ? 1 : -points);
+      // De vueltas: rematar si con esta baza se llega a 101 y no regalarla si con ella se va el otro.
+      const pot = points + (first ? tantos[first.rank] : 0);
+      const takes = first ? wins(card, first) : trump && card.rank === 1;
+      if (takes && pot >= gap) value += 60;
+      else if (first && !takes && pot >= theirGap) value -= 60;
+      if (value > bestValue) { best = card; bestValue = value; }
+    }
+    return best;
+  }
 }
 function legalDragHand(hand,lead){const same=hand.filter(c=>c.suit===lead.suit);if(same.length){const higher=same.filter(c=>POWER[c.rank]>POWER[lead.rank]);return higher.length?higher:same}const trumps=hand.filter(c=>c.suit===state.trumpSuit);return trumps.length?trumps:hand}
 const otherSide = who => who === 'cpu' ? 'player' : 'cpu';
 const suitBit = suit => 1 << SUIT_ORDER.indexOf(suit);
 const cantePoints = suit => suit === state.trumpSuit ? 40 : 20;
+const canteName = suit => suit === state.trumpSuit ? 'las 40' : `20 en ${SUITS[suit].name}`;
 
 function chooseDragCard(cards, lead) {
   // With the stock exhausted, the unplayed cards outside the CPU hand identify its opponent's hand.
@@ -464,13 +590,24 @@ function chooseDragCard(cards, lead) {
   return choice;
 }
 
+// Lo que sabe un jugador en el 2 contra 2: nunca las manos de los demás.
+function pairView(seat) {
+  const { table, seen, trump, trumpSuit, known, voids, scores, vueltas } = state;
+  return {
+    seat, hand: state[seat], table, seen, trump, trumpSuit, known, voids, scores, vueltas,
+    counts: bySeat(who => state[who].length), stockCount: state.stock.length + Number(Boolean(trump)),
+    sung: PAIR_SEATS.flatMap(who => [...state.announced[who]])
+  };
+}
+
 function cpuPlay() {
-  if (state.ended || state.busy || state.turn !== 'cpu') return;
+  if (state.ended || state.busy || state.turn === 'player') return;
+  const who = state.turn;
+  if (state.pairs) return playCard(who, choosePairCard(pairView(who)).id);
   const cards = legalCards('cpu');
   if (!cards.length) return;
   const lead = state.table[0]?.card;
-  const pick = state.stock.length || state.trump ? chooseStockCard(cards, lead) : chooseDragCard(cards, lead);
-  playCard('cpu', pick.id);
+  playCard('cpu', (stockLive() ? weighStockCard(cards, lead) : chooseDragCard(cards, lead)).id);
 }
 
 // Sonido y comentario del rival según lo que ha pasado de verdad en la baza.
@@ -514,28 +651,59 @@ function reactToTrick(winner, points, first, second, lastTrick, aboutToSing) {
   reactRival(event, !resting && Math.random() < chance, importance);
 }
 
+// En el 2 contra 2 comenta uno solo: tu pareja o el rival al que le toca de cerca.
+function reactToPairTrick(winner, points, entries, lastTrick, aboutToSing) {
+  const ours = sideOf(winner) === 'player';
+  const taken = entries.filter(entry => sideOf(entry.who) !== sideOf(winner) && POINTS[entry.card.rank] >= 10);
+  const cut = entries[0].card.suit !== state.trumpSuit && entries.find(entry => entry.who === winner).card.suit === state.trumpSuit;
+  const loaded = winner === 'mate' && entries.some(entry => entry.who === 'player' && POINTS[entry.card.rank] >= 10);
+  const { oops, crossedBuenas: crossed } = state;
+  state.oops = false;
+  state.crossedBuenas = null;
+  if (cut) tableAudio.effect('cut');
+  if (!points) tableAudio.effect('zero');
+  else if (ours) tableAudio.effect(points >= 10 ? 'coins' : 'win', cut ? 0.2 : 0);
+  else if (taken.length) tableAudio.effect('sad', cut ? 0.26 : 0);
+  if (lastTrick || aboutToSing) return;
+
+  const coin = Math.random() < 0.5;
+  const rival = ours ? anyRival() : winner;
+  let reaction;
+  if (oops) reaction = ['mateOops', 0.85, 2, 'mate'];
+  else if (loaded) reaction = ['mateLoad', 0.85, 2, 'mate'];
+  else if (ours && (taken.length || points >= 20)) reaction = coin || !taken.length ? ['mateWin', 0.85, 2, 'mate'] : ['bigLose', 0.85, 2, taken[0].who];
+  else if (!ours && (taken.length || points >= 20)) reaction = coin ? ['mateLose', 0.85, 2, 'mate'] : [cut ? 'cut' : 'bigWin', 0.85, 2, winner];
+  else if (crossed) reaction = [crossed === 'cpu' ? 'buenas' : 'playerBuenas', 0.85, 2, rival];
+  else reaction = [points ? (ours ? 'lose' : 'win') : 'zero', 0.22, 1, rival];
+  const [event, chance, importance, seat] = reaction;
+  const resting = importance < 2 && (state.trick < 2 || state.trick - state.lastSpoke < 3);
+  reactRival(event, !resting && Math.random() < chance, importance, '', seat);
+}
+
 function resolveTrick() {
   const winner = winnerOfTrick();
-  const [first, second] = state.table;
-  const points = POINTS[first.card.rank] + POINTS[second.card.rank];
-  addPoints(winner, points);
-  state.tricksWon[winner]++;
-  state.seen.push(first.card, second.card);
+  const side = sideOf(winner);
+  const entries = state.table;
+  const points = entries.reduce((sum, entry) => sum + POINTS[entry.card.rank], 0);
+  addPoints(side, points);
+  state.tricksWon[side]++;
+  state.seen.push(...entries.map(entry => entry.card));
   state.lastTrickWinner = winner;
   state.lastTrickPoints = points;
   state.turn = winner;
-  const lastTrick = !state.player.length && !state.cpu.length;
-  const rivalWins = winner === 'cpu';
-  const aboutToSing = rivalWins && !lastTrick && (eligibleCantes('cpu').length > 0 || canSwapAfterTrick('cpu'));
-  reactToTrick(winner, points, first, second, lastTrick, aboutToSing);
-  setMessage(rivalWins ? `Baza para ${state.rival.name}` : 'Baza para ti', points ? `+${points} tantos` : 'Sin tantos');
+  const lastTrick = handsEmpty();
+  const aboutToSing = !lastTrick && teamOf(winner).some(who => who !== 'player' && (eligibleCantes(who).length > 0 || canSwapAfterTrick(who)));
+  if (state.pairs) reactToPairTrick(winner, points, entries, lastTrick, aboutToSing);
+  else reactToTrick(winner, points, entries[0], entries[1], lastTrick, aboutToSing);
+  setMessage(winner === 'player' ? 'Baza para ti' : `Baza para ${nameOf(winner)}`,
+    (points ? `+${points} tantos` : 'Sin tantos') + (winner === 'mate' ? ' para vosotros' : ''));
   render();
-  if (reachedTarget(winner)) return later(() => finishMatch(winner, 'out'), 1100);
+  if (reachedTarget(side)) return later(() => finishMatch(side, 'out'), 1100);
   later(() => {
     state.table = [];
     state.canteRight = winner;
-    checkCante(winner);
-  }, 850);
+    checkSwap(winner);
+  }, state.pairs ? 1050 : 850);
 }
 
 // De vueltas, quien llega a 101 se va y gana en ese momento.
@@ -563,18 +731,37 @@ function swapSeven(who) {
   state[who].splice(state[who].indexOf(seven), 1, taken);
   state.trump = seven;
   tableAudio.effect('swap');
-  if (who === 'cpu') reactRival('swap', true, 2);
-  setMessage(who === 'player' ? 'Cambias el siete' : `${state.rival.name} cambia el siete`,
+  if (state.pairs) state.known[who].push(taken);
+  if (who !== 'player') reactRival('swap', true, 2, '', who);
+  setMessage(who === 'player' ? 'Cambias el siete' : `${nameOf(who)} cambia el siete`,
     `${who === 'player' ? 'Te llevas' : 'Se lleva'} ${NAMES[taken.rank].toLowerCase()} de triunfo`, 'cante');
   render();
   return true;
 }
 function playerSwap() {
   if (!state.pendingCante?.swap) return;
+  const { winner, stage } = state.pendingCante;
   state.pendingCante = null;
   hideCanteOptions();
   swapSeven('player');
-  later(() => checkCante('player'), 900);
+  later(() => stage === 'swap' ? drawCards(winner) : checkCante(winner), 900);
+}
+
+// Tras ganar la baza y antes de robar: cambiar el siete (robar puede llevarse la última carta del mazo).
+// En el 2 contra 2 vale también si la baza la ha ganado tu pareja.
+function checkSwap(winner) {
+  if (state.ended) return;
+  const who = teamOf(winner).find(canSwapSeven);
+  if (!who) return drawCards(winner);
+  if (who !== 'player') {
+    swapSeven(who);
+    return later(() => drawCards(winner), 1500);
+  }
+  state.pendingCante = { winner, possible: [], swap: true, stage: 'swap' };
+  setMessage('Puedes cambiar el siete', winner === 'player' ? 'Has ganado la baza' : 'La baza es vuestra');
+  render();
+  showCanteOptions([], true);
+  if (state.keyboardPlay) els.canteActions.querySelector('button').focus();
 }
 
 function hideCanteOptions(){els.canteActions.hidden=true;els.canteActions.innerHTML=''}
@@ -589,25 +776,31 @@ function showCanteOptions(possible, swap) {
     els.canteActions.appendChild(button);
   };
   if (swap) add(`Cambiar el 7 por ${NAMES[state.trump.rank].toLowerCase()}`, playerSwap, 'swap-seven');
-  possible.forEach(suit => {
-    const points = cantePoints(suit);
-    add(`Cantar ${points}${points === 20 ? ` en ${SUITS[suit].name}` : ''}`, () => singCante(suit));
-  });
+  possible.forEach(suit => add(`Cantar ${canteName(suit)}`, () => singCante(suit)));
   add('Seguir', declineCante, 'skip-cante');
   els.canteActions.hidden = false;
 }
-function hasCanteRight(who){return state.tricksWon[who]>0&&state.lastTrickWinner===who&&state.canteRight===who&&state.table.length===0}
-function checkCante(who) {
+function hasCanteRight(who) {
+  const side = sideOf(who);
+  return state.tricksWon[side] > 0 && sideOf(state.lastTrickWinner) === side && sideOf(state.canteRight) === side && state.table.length === 0;
+}
+// Ya robadas las cartas, quien ganó la baza puede cantar antes de salir, también si la pareja se la ha dado el robo.
+// Si acaba de robar el siete de triunfo y aún hay mazo, también puede cambiarlo.
+// En el 2 contra 2 puede cantar cualquiera de la pareja que ganó, uno solo por baza: primero quien tenga el cante mayor.
+function checkCante(winner) {
   if (state.ended) return;
-  const possible = hasCanteRight(who) ? eligibleCantes(who) : [];
-  const swap = canSwapSeven(who);
-  if (!possible.length && !swap) return drawAndContinue(who);
-  if (who === 'cpu') {
-    if (swap && swapSeven('cpu')) return later(() => checkCante('cpu'), 1500);
-    return announceCante('cpu', possible[0]);
+  const options = teamOf(winner).filter(who => who !== 'player' || !state.canteDeclined).map(who => ({
+    who, possible: hasCanteRight(who) ? eligibleCantes(who) : [], swap: canSwapSeven(who) && !state.swapSkipped
+  })).filter(({ possible, swap }) => possible.length || swap);
+  if (!options.length) return nextTrick(winner);
+  const value = ({ possible, swap }) => swap ? 100 : cantePoints(possible[0]);
+  const { who, possible, swap } = options.sort((a, b) => value(b) - value(a))[0];
+  if (who !== 'player') {
+    if (swap && swapSeven(who)) return later(() => checkCante(winner), 1500);
+    return announceCante(who, possible[0]);
   }
-  state.pendingCante = { winner: who, possible, swap };
-  setMessage(possible.length ? '¡Puedes cantar!' : 'Puedes cambiar el siete', 'Has ganado la baza');
+  state.pendingCante = { winner, possible, swap, stage: 'cante' };
+  setMessage(possible.length ? '¡Puedes cantar!' : 'Puedes cambiar el siete', winner === 'player' ? 'Ganaste la última baza' : 'La última baza es vuestra');
   render();
   showCanteOptions(possible, swap);
   if (state.keyboardPlay) els.canteActions.querySelector('button').focus();
@@ -618,51 +811,81 @@ function announceCante(who, suit) {
   const event = points === 40 ? 'forty' : 'twenty';
   state.canteRight = null;
   state.announced[who].add(suit);
-  addPoints(who, points);
+  if (state.pairs) state.known[who] = [...new Set([...state.known[who], ...[12, 10].map(rank => CARD_BY_ID[`${suit}-${rank}`])])];
+  addPoints(sideOf(who), points);
   state.pendingCante = null;
   hideCanteOptions();
   tableAudio.effect(event);
-  if (who === 'cpu') reactRival(event, true, 3);
+  // Tú también cantas de viva voz; los demás contestan cuando acabas.
+  if (who === 'player') {
+    state.selfLine = 1 - (state.selfLine ?? 1);
+    tableAudio.voice(SELF, event === 'twenty' ? `twenty-${suit}` : event, state.selfLine, 3);
+  }
+  if (who !== 'player') reactRival(event, true, 3, event === 'twenty' ? suit : '', who);
+  else if (state.pairs && Math.random() < 0.7) reactRival('mateSing', true, 2, '', 'mate');
   else reactRival('youSing', Math.random() < 0.85, 2);
-  setMessage(who === 'player' ? `¡Cantas las ${points}!` : `¡${state.rival.name} canta las ${points}!`,
-    suit === state.trumpSuit ? 'Rey y Sota de triunfo' : `Rey y Sota de ${SUITS[suit].name}`, 'cante');
+  setMessage(who === 'player' ? `¡Cantas ${canteName(suit)}!` : `¡${nameOf(who)} canta ${canteName(suit)}!`,
+    `Rey y Sota de ${suit === state.trumpSuit ? 'triunfo' : SUITS[suit].name}`, 'cante');
   render();
-  if (reachedTarget(who)) return later(() => finishMatch(who, 'out'), 1600);
-  later(() => drawAndContinue(who), who === 'cpu' ? 1750 : 1300);
+  if (reachedTarget(sideOf(who))) return later(() => finishMatch(sideOf(who), 'out'), 1600);
+  const winner = state.lastTrickWinner;
+  later(() => nextTrick(winner), who === 'player' ? 1900 : points === 40 ? 2300 : 1750);
 }
 function singCante(suit){if(!state.pendingCante||!state.pendingCante.possible.includes(suit))return;announceCante('player',suit)}
-function declineCante(){if(!state.pendingCante)return;const winner=state.pendingCante.winner;state.pendingCante=null;state.canteRight=null;hideCanteOptions();drawAndContinue(winner)}
-function drawAndContinue(winner) {
-  state.canteRight = null;
+function declineCante() {
+  if (!state.pendingCante) return;
+  const { winner, stage } = state.pendingCante;
   state.pendingCante = null;
-  if (state.stock.length || state.trump) {
-    drawOne(winner);
-    drawOne(otherSide(winner));
+  hideCanteOptions();
+  if (stage === 'swap') {
+    state.swapSkipped = true;
+    return drawCards(winner);
+  }
+  state.canteDeclined = true;
+  checkCante(winner);
+}
+function drawCards(winner) {
+  state.pendingCante = null;
+  if (stockLive()) {
+    for (let i = 0, who = winner; i < seats().length; i++, who = nextSeat(who)) drawOne(who);
     tableAudio.effect('draw');
-    setMessage('Robando cartas', winner === 'player' ? 'Robas primero' : `Roba primero ${state.rival.name}`);
+    setMessage('Robando cartas', winner === 'player' ? 'Robas primero' : `Roba primero ${nameOf(winner)}`);
     if (!state.stock.length && !state.trump && !state.arrastreAnnounced) {
       state.arrastreAnnounced = true;
       tableAudio.effect('arrastre', 0.35);
       reactRival('arrastre', true, 2);
-      toast('¡Arrastre! Ahora hay que asistir y montar');
+      toast(state.pairs ? '¡Arrastre! Hay que asistir, y montar si la baza no es vuestra' : '¡Arrastre! Ahora hay que asistir y montar');
     }
   }
-  if (!state.player.length && !state.cpu.length) {
+  if (handsEmpty()) {
+    const rivalWins = sideOf(winner) === 'cpu';
+    state.canteRight = null;
     // Las diez de últimas.
-    addPoints(winner, 10);
+    addPoints(sideOf(winner), 10);
     state.lastTrickPoints += 10;
-    reactRival(winner === 'cpu' ? 'last' : 'lastLost', true, 2);
-    setMessage(winner === 'cpu' ? `Diez de últimas para ${state.rival.name}` : '¡Diez de últimas para ti!', '+10 tantos');
+    if (rivalWins) reactRival('last', true, 2, '', winner);
+    else if (state.pairs) reactRival('mateWin', true, 2, '', 'mate');
+    else reactRival('lastLost', true, 2);
+    setMessage(winner === 'player' ? '¡Diez de últimas para ti!' : `Diez de últimas para ${nameOf(winner)}`, '+10 tantos');
     render();
     return later(endHand, 1300);
   }
+  render();
+  checkCante(winner);
+}
+function nextTrick(winner) {
+  state.canteRight = null;
+  state.pendingCante = null;
+  state.swapSkipped = false;
+  state.canteDeclined = false;
+  hideCanteOptions();
   state.trick++;
   render();
   later(() => {
     state.busy = false;
     state.turn = winner;
-    if (winner === 'cpu') {
-      setMessage(`Turno de ${state.rival.name}`, 'Pensando…');
+    if (winner !== 'player') {
+      setMessage(`Turno de ${nameOf(winner)}`, 'Pensando…');
       cpuPlay();
     } else {
       setMessage('Tu turno', 'Abre la siguiente baza');
@@ -670,14 +893,22 @@ function drawAndContinue(winner) {
     }
   }, 550);
 }
-function drawOne(who){let c;if(state.stock.length)c=state.stock.pop();else if(state.trump){c=state.trump;state.trump=null}if(c)state[who].push(c)}
+function drawOne(who) {
+  let card = state.stock.pop();
+  if (!card && state.trump) {
+    card = state.trump;
+    state.trump = null;
+    if (state.pairs) state.known[who].push(card); // la muestra la han visto todos
+  }
+  if (card) state[who].push(card);
+}
 
 // Fin de una mano: si alguien llega a 101 gana quien más tenga; si no, se juega de vueltas.
 function endHand() {
   state.ended = true;
   const { player, cpu } = state.scores;
   if (Math.max(player, cpu) >= TARGET) {
-    const winner = player === cpu ? state.lastTrickWinner : player > cpu ? 'player' : 'cpu';
+    const winner = player === cpu ? sideOf(state.lastTrickWinner) : player > cpu ? 'player' : 'cpu';
     return finishMatch(winner, player === cpu ? 'tie' : 'hand');
   }
   state.betweenHands = true;
@@ -690,9 +921,10 @@ function endHand() {
   reactRival('vueltas', true, 2);
   tableAudio.effect('vueltas');
   $('#resultText').textContent = `Nadie llega a ${TARGET}. Se juega otra mano conservando los tantos: `
-    + `el primero que llegue a ${TARGET} se va y gana. ${state.rival.name}: «${$('#rivalLine').textContent}»`;
+    + `el primero que llegue a ${TARGET} se va y gana. ${state.speaker}: «${$('#rivalLine').textContent}»`;
   $('#resultRecord').textContent = '';
   $('#againBtn').textContent = 'Jugar de vueltas';
+  $('#modeBtn').hidden = true;
   els.result.hidden = false;
   $('#againBtn').focus();
 }
@@ -707,21 +939,28 @@ function finishMatch(winner, reason) {
   const win = winner === 'player';
   const { player, cpu } = state.scores;
   $('#resultIcon').textContent = win ? '🏆' : '🪶';
-  $('#resultTitle').textContent = win ? '¡Partida para ti!' : `Partida para ${state.rival.name}`;
+  $('#resultTitle').textContent = win ? (state.pairs ? '¡Habéis ganado!' : '¡Partida para ti!') : `Partida para ${sideName('cpu')}`;
   $('#finalPlayer').textContent = player;
   $('#finalCpu').textContent = cpu;
-  reactRival(win ? 'endLose' : 'endWin', true, 2);
+  if (state.pairs && (win || Math.random() < 0.5)) reactRival(win ? 'mateVictory' : 'mateDefeat', true, 2, '', 'mate');
+  else reactRival(win ? 'endLose' : 'endWin', true, 2);
   tableAudio.effect(win ? 'fanfare' : 'sad');
   const stats = ranking.record(win, player, cpu);
   fx(win ? 'victory' : 'defeat');
-  const why = {
-    out: win ? `Llegas a ${TARGET} de vueltas y te vas.` : `${state.rival.name} llega a ${TARGET} de vueltas y se va.`,
+  const rivals = sideName('cpu');
+  const why = state.pairs ? {
+    out: win ? `Llegáis a ${TARGET} de vueltas y os vais.` : `${rivals} llegan a ${TARGET} de vueltas y se van.`,
     tie: 'Empate por encima de 101: decide la última baza.',
-    hand: state.vueltas ? 'Se cierra la partida de vueltas.' : win ? 'Ganas en buenas, sin necesidad de vueltas.' : `${state.rival.name} gana en buenas, sin necesidad de vueltas.`
+    hand: state.vueltas ? 'Se cierra la partida de vueltas.' : `${win ? 'Ganáis' : 'Ganan'} en buenas, sin necesidad de vueltas.`
+  }[reason] : {
+    out: win ? `Llegas a ${TARGET} de vueltas y te vas.` : `${rivals} llega a ${TARGET} de vueltas y se va.`,
+    tie: 'Empate por encima de 101: decide la última baza.',
+    hand: state.vueltas ? 'Se cierra la partida de vueltas.' : win ? 'Ganas en buenas, sin necesidad de vueltas.' : `${rivals} gana en buenas, sin necesidad de vueltas.`
   }[reason];
-  $('#resultText').textContent = `${why} ${state.rival.name}: «${$('#rivalLine').textContent}»`;
+  $('#resultText').textContent = `${why} ${state.speaker}: «${$('#rivalLine').textContent}»`;
   $('#resultRecord').textContent = stats ? ranking.summary(stats) : '';
   $('#againBtn').textContent = 'Nueva partida';
+  $('#modeBtn').hidden = false;
   els.result.hidden = false;
   $('#againBtn').focus();
 }
@@ -733,11 +972,13 @@ function saveGame() {
     const s = state;
     localStorage.setItem(SAVE_KEY, JSON.stringify({
       rival: s.rival.id, scores: s.scores, hand: s.hand, vueltas: s.vueltas, leader: s.leader,
-      betweenHands: s.betweenHands, handScores: s.handScores, player: ids(s.player), cpu: ids(s.cpu),
+      pairs: s.pairs, cast: Object.fromEntries(Object.entries(s.cast).map(([seat, one]) => [seat, one.id])),
+      betweenHands: s.betweenHands, handScores: s.handScores, hands: bySeat(who => ids(s[who])),
+      known: bySeat(who => ids(s.known[who])), voids: bySeat(who => [...s.voids[who]]),
       stock: ids(s.stock), trump: s.trump?.id ?? null, trumpSuit: s.trumpSuit, seen: ids(s.seen),
       table: s.table.map(entry => ({ who: entry.who, id: entry.card.id })), lastTrickWinner: s.lastTrickWinner,
       lastTrickPoints: s.lastTrickPoints, tricksWon: s.tricksWon, trick: s.trick, arrastreAnnounced: s.arrastreAnnounced,
-      announced: { player: [...s.announced.player], cpu: [...s.announced.cpu] }
+      announced: bySeat(who => [...s.announced[who]])
     }));
   } catch {}
 }
@@ -748,27 +989,31 @@ function loadGame() {
   const rival = saved && RIVALS.find(r => r.id === saved.rival);
   if (!rival) return false;
   const cards = ids => ids.map(id => CARD_BY_ID[id]);
+  const pairs = Boolean(saved.pairs);
+  const cast = pairs ? Object.fromEntries(Object.entries(saved.cast).map(([seat, id]) => [seat, RIVALS.find(r => r.id === id)])) : { cpu: rival };
   state = {
-    rival, lastLines: {}, greetingPending: false, lastSpoke: -9, matchOver: false,
+    pairs, cast, rival, lastLines: {}, greetingPending: false, lastSpoke: -9, matchOver: false,
     buenasSaid: { player: saved.scores.player >= BUENAS, cpu: saved.scores.cpu >= BUENAS },
     scores: saved.scores, hand: saved.hand, vueltas: saved.vueltas, leader: saved.leader
   };
-  showRival(rival);
-  reactRival('hello', false);
+  showTable();
+  if (pairs) reactRival('mateHello', false, 1, '', 'mate'); else reactRival('hello', false);
   if (saved.betweenHands) {
     state.hand--;
-    state.leader = otherSide(state.leader);
+    state.leader = seats().at(seats().indexOf(state.leader) - 1);
     startNextHand();
     toast('Partida recuperada');
     return true;
   }
-  Object.assign(state, {
-    player: cards(saved.player), cpu: cards(saved.cpu), stock: cards(saved.stock),
+  // Las partidas guardadas antes del 2 contra 2 llevan las manos sueltas.
+  Object.assign(state, bySeat(who => cards(saved.hands ? saved.hands[who] : saved[who])), {
+    known: bySeat(who => cards(saved.known?.[who] ?? [])), voids: bySeat(who => new Set(saved.voids?.[who])),
+    canteDeclined: false, swapSkipped: false, oops: false, stock: cards(saved.stock),
     trump: saved.trump ? CARD_BY_ID[saved.trump] : null, trumpSuit: saved.trumpSuit, seen: cards(saved.seen),
     table: saved.table.map(entry => ({ who: entry.who, card: CARD_BY_ID[entry.id] })),
     turn: 'player', lastTrickWinner: saved.lastTrickWinner, lastTrickPoints: saved.lastTrickPoints,
     canteRight: null, tricksWon: saved.tricksWon, handScores: saved.handScores,
-    announced: { player: new Set(saved.announced.player), cpu: new Set(saved.announced.cpu) },
+    announced: bySeat(who => new Set(saved.announced[who])),
     pendingCante: null, trick: saved.trick, busy: false, ended: false, betweenHands: false,
     arrastreAnnounced: saved.arrastreAnnounced, pairNotified: new Set(), cpuLostRun: 0, crossedBuenas: null,
     turnSince: 0, hurried: false
@@ -791,23 +1036,26 @@ function toast(text) {
   document.body.appendChild(t);
 }
 // Ranking: partidas ganadas y perdidas, guardadas en este dispositivo.
+// Cada modo lleva el suyo; en el 2 contra 2 se apunta con qué pareja jugabas.
 const RANK_KEY = 'guinote-ranking';
 const ranking = {
-  load() {
+  pairs: false,
+  key: pairs => pairs ? `${RANK_KEY}-parejas` : RANK_KEY,
+  load(pairs = state.pairs) {
     let data;
-    try { data = JSON.parse(localStorage.getItem(RANK_KEY)); } catch {}
+    try { data = JSON.parse(localStorage.getItem(this.key(pairs))); } catch {}
     return Object.assign({ wins: 0, losses: 0, streak: 0, best: 0, rivals: {}, history: [] }, data || {});
   },
   record(win, you, them, abandoned = false) {
     const data = this.load();
-    const rival = state.rival.id;
+    const rival = (state.pairs ? state.cast.mate : state.rival).id;
     const row = data.rivals[rival] || (data.rivals[rival] = { w: 0, l: 0 });
     if (win) { data.wins++; row.w++; data.streak = Math.max(0, data.streak) + 1; }
     else { data.losses++; row.l++; data.streak = Math.min(0, data.streak) - 1; }
     data.best = Math.max(data.best, data.streak);
     data.history.unshift({ t: Date.now(), rival, win, you, them, ...(abandoned && { abandoned: true }) });
     data.history.length = Math.min(data.history.length, 15);
-    try { localStorage.setItem(RANK_KEY, JSON.stringify(data)); } catch { return null; }
+    try { localStorage.setItem(this.key(state.pairs), JSON.stringify(data)); } catch { return null; }
     return data;
   },
   summary(data) {
@@ -815,8 +1063,12 @@ const ranking = {
     const n = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
     return `Tu ranking: ${n(data.wins, "ganada")} · ${n(data.losses, "perdida")}${streak}`;
   },
-  show() {
-    const data = this.load();
+  show(pairs = Boolean(state.pairs)) {
+    this.pairs = pairs;
+    $('#rankSolo').setAttribute('aria-pressed', String(!pairs));
+    $('#rankPairs').setAttribute('aria-pressed', String(pairs));
+    $('#rankWith').textContent = pairs ? 'Con cada pareja' : 'Contra cada rival';
+    const data = this.load(pairs);
     const played = data.wins + data.losses;
     const pct = played ? Math.round(data.wins / played * 100) : 0;
     const stat = (value, label, tone = '') => {
@@ -832,7 +1084,7 @@ const ranking = {
       .sort((a, b) => (b.w - b.l) - (a.w - a.l) || b.w - a.w);
     $('#rankRivals').replaceChildren(...rows.map(({ rival, w, l }) => {
       const li = document.createElement('li');
-      const verdict = !w && !l ? 'Sin jugar' : w > l ? 'Le tienes tomada la medida' : w < l ? 'Te tiene comido el terreno' : 'Igualados';
+      const verdict = !w && !l ? 'Sin jugar' : pairs ? (w > l ? 'Os entendéis de maravilla' : w < l ? 'Os falta rodaje' : 'Igualados') : w > l ? 'Le tienes tomada la medida' : w < l ? 'Te tiene comido el terreno' : 'Igualados';
       li.innerHTML = `<img src="assets/rivals/${rival.id}.webp" alt=""><span><strong>${rival.name}</strong><small>${verdict}</small></span>`
         + `<em class="good">${w}</em><em class="bad">${l}</em>`;
       return li;
@@ -843,18 +1095,20 @@ const ranking = {
       const li = document.createElement('li');
       li.className = game.win ? 'good' : 'bad';
       li.innerHTML = `<b>${game.win ? 'Ganada' : game.abandoned ? 'Abandonada' : 'Perdida'}</b>`
-        + `<span>vs ${name(game.rival)}</span><span>${game.you}–${game.them}</span><small>${when(game.t)}</small>`;
+        + `<span>${pairs ? 'con' : 'vs'} ${name(game.rival)}</span><span>${game.you}–${game.them}</span><small>${when(game.t)}</small>`;
       return li;
     }) : [Object.assign(document.createElement('li'), { className: 'empty', textContent: 'Aún no has terminado ninguna partida.' })]));
-    $('#rankingDialog').showModal();
+    if (!$('#rankingDialog').open) $('#rankingDialog').showModal();
   }
 };
 $('#rankingBtn').onclick = () => ranking.show();
+$('#rankSolo').onclick = () => ranking.show(false);
+$('#rankPairs').onclick = () => ranking.show(true);
 $('#closeRanking').onclick = $('#closeRanking2').onclick = () => $('#rankingDialog').close();
 $('#resetRanking').onclick = () => {
-  if (!confirm('¿Borrar todas las partidas ganadas y perdidas?')) return;
-  try { localStorage.removeItem(RANK_KEY); } catch {}
-  ranking.show();
+  if (!confirm(`¿Borrar todas las partidas de ${ranking.pairs ? '2 contra 2' : '1 contra 1'}?`)) return;
+  try { localStorage.removeItem(ranking.key(ranking.pairs)); } catch {}
+  ranking.show(ranking.pairs);
 };
 // Efectos visuales del final (fx.js no se carga en las pruebas).
 function fx(name) { if (typeof matchFx !== 'undefined') matchFx[name](); }
@@ -876,7 +1130,7 @@ function checkIdle() {
   if (!state.turnSince) state.turnSince = Date.now();
   else if (Date.now() - state.turnSince > HURRY_AFTER) {
     state.hurried = true;
-    reactRival('hurry', true, 1);
+    reactRival('hurry', true, 1, '', state.pairs && Math.random() < 0.4 ? 'mate' : anyRival());
   }
 }
 if (typeof setInterval === 'function') setInterval(checkIdle, 2000);
@@ -889,23 +1143,36 @@ function renderSoundButton() {
   $('#soundBtn').title = label;
 }
 $('#soundBtn').onclick = () => { tableAudio.toggle(); renderSoundButton(); };
+$('#aboutBtn').onclick = () => $('#aboutDialog').showModal();
+$('#closeAbout').onclick = $('#okAbout').onclick = () => $('#aboutDialog').close();
 $('#rulesBtn').onclick = () => $('#rulesDialog').showModal();
 $('#closeRules').onclick = $('#playBtn').onclick = () => $('#rulesDialog').close();
-function startSpeakingGame() { tableAudio.unlock(); newGame(true); }
-$('#newGameBtn').onclick = () => {
-  if (state.ended && state.matchOver) return startSpeakingGame();
-  const started = state.hand > 1 || state.scores.player + state.scores.cpu > 0 || state.trick > 1;
-  if (!started) return startSpeakingGame();
-  if (!confirm('¿Abandonar esta partida? Contará como perdida en el ranking.')) return;
-  ranking.record(false, state.scores.player, state.scores.cpu, true);
+// Al empezar se elige modo. Si hay una partida a medias, avisa de que contará como perdida.
+const matchStarted = () => !state.matchOver && (state.hand > 1 || state.scores.player + state.scores.cpu > 0 || state.trick > 1);
+function chooseMode() {
+  $('#modeWarning').hidden = !matchStarted();
+  $('#modeDialog').showModal?.();
+}
+function startMode(pairs) {
+  $('#modeDialog').close?.();
+  if (matchStarted()) ranking.record(false, state.scores.player, state.scores.cpu, true);
+  try { localStorage.setItem(MODE_KEY, pairs ? 'parejas' : 'solo'); } catch {}
   clearSave();
-  startSpeakingGame();
-};
+  tableAudio.unlock();
+  newGame(true, pairs);
+}
+$('#newGameBtn').onclick = $('#modeBtn').onclick = chooseMode;
+$('#modeSolo').onclick = () => startMode(false);
+$('#modePairs').onclick = () => startMode(true);
+$('#closeMode').onclick = () => $('#modeDialog').close();
 $('#againBtn').onclick = () => {
   tableAudio.unlock();
   fx('stop');
-  if (state.matchOver) startSpeakingGame(); else startNextHand();
+  if (state.matchOver) newGame(true); else startNextHand();
 };
 renderSoundButton();
 renderVoiceButton();
-if (!loadGame()) newGame();
+if (!loadGame()) {
+  newGame();
+  chooseMode();
+}

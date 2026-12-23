@@ -1,7 +1,7 @@
-﻿// Caché para jugar sin conexión. Sube VERSION al publicar cambios.
-const VERSION = 'guinote-v8';
+// Caché para jugar sin conexión. Sube VERSION al publicar cambios.
+const VERSION = 'guinote-v16';
 const CORE = [
-  './', 'index.html', 'style.css?v=8', 'rivals.js?v=8', 'audio.js?v=8', 'fx.js?v=8', 'game.js?v=8', 'app.js?v=8', 'manifest.webmanifest',
+  './', 'index.html', 'style.css?v=16', 'rivals.js?v=16', 'audio.js?v=16', 'fx.js?v=16', 'parejas.js?v=16', 'game.js?v=16', 'app.js?v=16', 'manifest.webmanifest',
   'assets/icon-192.png', 'assets/icon-512.png', 'assets/rivals/julian.webp', 'assets/rivals/vera.webp', 'assets/rivals/dario.webp',
   ...['oros', 'copas', 'espadas', 'bastos'].flatMap(suit =>
     [1, 2, 3, 4, 5, 6, 7, 10, 11, 12].map(rank => `assets/cards/${suit}-${rank}.webp?v=3`))

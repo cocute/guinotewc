@@ -11,12 +11,19 @@ INSTALAR
    No necesita instalar nada más (es una app nativa, no usa .NET) ni Internet.
 
 CÓMO SE JUEGA
-- Partida a 101 contra Julián, Vera o Darío (cambian en cada partida).
+- Al empezar eliges el modo:
+    1 contra 1: tú contra Julián, Vera o Darío (cambian en cada partida).
+    2 contra 2: tú y tu pareja (enfrente) contra los otros dos. Sumáis juntos.
+  La flecha de arriba empieza otra partida y vuelve a preguntar el modo.
+- Partida a 101.
 - Toca una carta de tu mano para jugarla. En el arrastre solo se pueden tocar las que valen.
 - Si ganas una baza puedes cantar las 20 o las 40 (Rey y Sota del mismo palo), también si la
   pareja se completa con la carta que robas. Con la baza en contra no se canta.
 - Si ganas una baza con el 7 de triunfo y queda mazo, puedes cambiarlo por la muestra (antes de robar).
 - Nadie a 101 al acabar la mano: se juega "de vueltas" y gana el primero que llegue.
+- En el 2 contra 2, si la baza la gana tu pareja, cualquiera de los dos puede cantar o cambiar
+  el siete. En el arrastre, si la baza va para tu pareja, basta con asistir.
+- El ranking va aparte para cada modo (en el de 2 contra 2, con qué pareja jugaste).
 
 BOTONES DE ARRIBA
 - Bocadillo: voces de los rivales sí/no.     - Altavoz: todo el sonido sí/no.
